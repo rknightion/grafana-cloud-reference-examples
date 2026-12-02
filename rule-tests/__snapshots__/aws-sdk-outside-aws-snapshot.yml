@@ -1,0 +1,56 @@
+id: aws-sdk-outside-aws
+snapshots:
+  from boto3 import client as aws_client:
+    labels:
+    - source: boto3
+      style: primary
+      start: 5
+      end: 10
+    - source: from boto3 import client as aws_client
+      style: secondary
+      start: 0
+      end: 38
+  from botocore.exceptions import ClientError:
+    labels:
+    - source: botocore.exceptions
+      style: primary
+      start: 5
+      end: 24
+    - source: from botocore.exceptions import ClientError
+      style: secondary
+      start: 0
+      end: 43
+  import boto3:
+    labels:
+    - source: boto3
+      style: primary
+      start: 7
+      end: 12
+    - source: import boto3
+      style: secondary
+      start: 0
+      end: 12
+  import botocore.exceptions as errors:
+    labels:
+    - source: botocore.exceptions
+      style: primary
+      start: 7
+      end: 26
+    - source: import botocore.exceptions as errors
+      style: secondary
+      start: 0
+      end: 36
+    - source: botocore.exceptions as errors
+      style: secondary
+      start: 7
+      end: 36
+  "import os, boto3":
+    labels:
+    - source: boto3
+      style: primary
+      start: 11
+      end: 16
+    - source: import os, boto3
+      style: secondary
+      start: 0
+      end: 16
