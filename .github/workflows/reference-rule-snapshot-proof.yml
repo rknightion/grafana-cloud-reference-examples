@@ -1,0 +1,35 @@
+name: Reference rule snapshot proof
+
+on:
+  pull_request:
+    branches: [main]
+    types: [synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'run-20261202-1/py-reference-examples-canary'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9ed54f0a61f046285582fedb65a6e406ac822ba0
+          persist-credentials: false
+      - uses: rknightion/.github/.github/actions/setup-uv@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
+      - name: Generate the synthetic rule snapshot with the pinned CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9ed54f0a61f046285582fedb65a6e406ac822ba0
+          uv sync --locked --all-packages --no-install-workspace
+          uv run --locked --no-sync ast-grep test --update-all
+          git diff --exit-code
+          mapfile -t generated < <(git status --porcelain --untracked-files=all | awk '$1 == "??" { print $2 }')
+          [[ ${#generated[@]} == 1 && ${generated[0]} == rule-tests/* && -f ${generated[0]} ]]
+          printf 'SNAPSHOT %s %s\n' "${generated[0]}" "$(sha256sum "${generated[0]}" | cut -d ' ' -f 1)"
+          printf 'SNAPSHOT_BASE64 '
+          base64 -w0 "${generated[0]}"
+          printf '\n'
