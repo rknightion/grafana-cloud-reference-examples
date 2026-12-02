@@ -56,7 +56,7 @@ jobs:
         run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y ripgrep
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@440714d22c55aebb264577a04842755656a76574 # v1.40.1
+        uses: rknightion/.github/.github/actions/setup-just@49b1b215a47b778a4c686491baca8abf61fc7dc0 # v1.41.0
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@440714d22c55aebb264577a04842755656a76574 # v1.40.1
+        uses: rknightion/.github/.github/actions/setup-just@49b1b215a47b778a4c686491baca8abf61fc7dc0 # v1.41.0
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
