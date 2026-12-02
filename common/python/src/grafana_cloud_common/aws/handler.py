@@ -266,7 +266,7 @@ def process_messages(
             try:
                 outcome.lines_shipped += handle_object(ref)
                 outcome.objects_processed += 1
-            except Exception as exc:  # noqa: BLE001 - one bad object must not fail the batch
+            except PermanentError as exc:
                 failed = True
                 outcome.objects_failed += 1
                 _LOG.error("object failed", uri=ref.uri, error_type=type(exc).__name__)
