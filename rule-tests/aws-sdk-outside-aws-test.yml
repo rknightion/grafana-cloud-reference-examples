@@ -1,0 +1,12 @@
+id: aws-sdk-outside-aws
+valid:
+  - import urllib.request
+  - from . import boto3
+  - from other_module import boto3
+  - name = "import boto3"
+invalid:
+  - import boto3
+  - import os, boto3
+  - import botocore.exceptions as errors
+  - from botocore.exceptions import ClientError
+  - from boto3 import client as aws_client

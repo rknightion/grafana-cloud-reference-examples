@@ -1,0 +1,21 @@
+id: aws-sdk-outside-aws
+language: Python
+severity: error
+message: Move AWS SDK imports and their callers into grafana_cloud_common.aws so the core stays stdlib-only.
+files:
+  - common/python/src/grafana_cloud_common/**/*.py
+ignores:
+  - common/python/src/grafana_cloud_common/aws/**
+rule:
+  kind: dotted_name
+  regex: "^(boto3|botocore)([.]|$)"
+  any:
+    - inside:
+        kind: import_statement
+    - inside:
+        kind: aliased_import
+        inside:
+          kind: import_statement
+    - inside:
+        kind: import_from_statement
+        field: module_name

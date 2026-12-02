@@ -6,6 +6,12 @@ import json
 from typing import Any
 
 
+class _ConditionalCheckFailedError(Exception):
+    def __init__(self) -> None:
+        super().__init__("condition failed")
+        self.response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+
+
 class FakeDynamoDB:
     """Just enough DynamoDB for AttributionStore: items by pk, the one condition it uses, and
     a BatchGetItem that can hold keys back as UnprocessedKeys."""
@@ -27,9 +33,7 @@ class FakeDynamoDB:
             existing = self.items.get(pk)
             new_ts = int(kw["ExpressionAttributeValues"][":ts"]["N"])
             if existing is not None and not int(existing["ts"]["N"]) < new_ts:
-                err = Exception("condition failed")
-                err.response = {"Error": {"Code": "ConditionalCheckFailedException"}}  # type: ignore[attr-defined]
-                raise err
+                raise _ConditionalCheckFailedError()
         self.items[pk] = item
 
     def update_item(self, **kw: Any) -> None:

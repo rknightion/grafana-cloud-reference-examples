@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build one example's release bundle.
 
 Run through `just package <name>` or `just package-all`, never directly.

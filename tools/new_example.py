@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Scaffold a new example.
 
 Run through `just new-example <name> [runtime]`, never directly.

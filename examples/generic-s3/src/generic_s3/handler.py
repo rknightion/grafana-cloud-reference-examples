@@ -127,7 +127,8 @@ def _parse_timestamp(raw: object) -> int | None:
                 # timestamp to the nearest few hundred nanoseconds.
                 return int(text)
             case "rfc3339":
-                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                # Keep the accepted input set, including rejection of Z as a date/time separator.
+                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))  # noqa: FURB162
                 if parsed.tzinfo is None:
                     raise ValueError("timestamp has no timezone; Loki needs an absolute instant")
                 return int(parsed.timestamp() * 1_000_000_000)

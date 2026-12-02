@@ -12,7 +12,7 @@ license = "Apache-2.0"
 # boto3 is NOT bundled: `rely_on_runtime_aws_sdk: true` in example.yaml. This
 # function calls only GetObject and GetSecretValue, both stable for years, and
 # the exclusion takes the deployment package from ~16 MB to tens of KB. The
-# dependency is still declared so the editor, pytest and mypy all resolve it.
+# dependency is still declared so the editor, pytest and ty all resolve it.
 dependencies = [
   "grafana-cloud-common",
   "boto3>=1.40.0",

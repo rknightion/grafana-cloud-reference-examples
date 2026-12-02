@@ -17,20 +17,16 @@ from grafana_cloud_common import LokiClient
 from grafana_cloud_common.aws import S3ObjectReader, S3ObjectRef
 from grafana_cloud_common.testing import FakeOpener, FakeS3Client
 
-ACCESS_LINES = "\n".join(
-    [
-        "cm-p12345-e67890-aem-author-abc123def-qs632 203.0.113.29 - "
-        '24/Jul/2026:00:00:04 +0000 "HEAD /systemready HTTP/1.1" 200 - "-" "Java/21"',
-        "cm-p12345-e67890-aem-author-abc123def-6liqc 203.0.113.30 - "
-        '24/Jul/2026:00:00:11 +0000 "GET /missing.html HTTP/1.1" 404 512 "-" "curl/8.6.0"',
-    ]
+ACCESS_LINES = (
+    "cm-p12345-e67890-aem-author-abc123def-qs632 203.0.113.29 - "
+    '24/Jul/2026:00:00:04 +0000 "HEAD /systemready HTTP/1.1" 200 - "-" "Java/21"\n'
+    "cm-p12345-e67890-aem-author-abc123def-6liqc 203.0.113.30 - "
+    '24/Jul/2026:00:00:11 +0000 "GET /missing.html HTTP/1.1" 404 512 "-" "curl/8.6.0"'
 )
-REQUEST_LINES = "\n".join(
-    [
-        "24/Jul/2026:00:00:04 +0000 [17722] <- 200 application/json 42ms [node-a]",
-        "24/Jul/2026:00:00:04 +0000 [17722] -> GET /systemready HTTP/1.1 [node-a]",
-        "24/Jul/2026:00:00:09 +0000 [17999] <- 500 text/html 9001ms [node-a]",
-    ]
+REQUEST_LINES = (
+    "24/Jul/2026:00:00:04 +0000 [17722] <- 200 application/json 42ms [node-a]\n"
+    "24/Jul/2026:00:00:04 +0000 [17722] -> GET /systemready HTTP/1.1 [node-a]\n"
+    "24/Jul/2026:00:00:09 +0000 [17999] <- 500 text/html 9001ms [node-a]"
 )
 
 

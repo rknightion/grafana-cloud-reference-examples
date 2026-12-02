@@ -17,8 +17,9 @@ import gzip
 import io
 import urllib.error
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from email.message import Message
+from typing import Any, Self
 
 from .config import LokiConfig
 
@@ -62,7 +63,7 @@ class _FakeResponse:
     def __init__(self, status: int) -> None:
         self.status = status
 
-    def __enter__(self) -> _FakeResponse:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -71,35 +72,34 @@ class _FakeResponse:
 
 def http_error(status: int, *, body: bytes = b"nope", retry_after: str | None = None) -> Exception:
     """Build a real HTTPError, so the code under test exercises the real type."""
-    headers: dict[str, str] = {}
+    headers = Message()
     if retry_after is not None:
         headers["Retry-After"] = retry_after
     return urllib.error.HTTPError(
         url="https://logs.example.net/loki/api/v1/push",
         code=status,
         msg="scripted",
-        hdrs=headers,  # type: ignore[arg-type]
+        hdrs=headers,
         fp=io.BytesIO(body),
     )
 
 
 def loki_config(**overrides: object) -> LokiConfig:
     """A valid config for tests. Override any field by keyword."""
-    defaults: dict[str, object] = {
-        "push_url": "https://logs-prod-012.grafana.net/loki/api/v1/push",
-        "tenant_id": "123456",
-        "credentials_secret_id": None,
-        "token": "glc_fake",
-        "static_labels": {},
-        "batch_max_lines": 3,
-        "batch_max_bytes": 1_000_000,
-        "request_timeout_seconds": 1.0,
-        "max_retries": 3,
-        "compress": False,
-        "log_level": "DEBUG",
-    }
-    defaults.update(overrides)
-    return LokiConfig(**defaults)  # type: ignore[arg-type]
+    defaults = LokiConfig(
+        push_url="https://logs-prod-012.grafana.net/loki/api/v1/push",
+        tenant_id="123456",
+        credentials_secret_id=None,
+        token="glc_fake",
+        static_labels={},
+        batch_max_lines=3,
+        batch_max_bytes=1_000_000,
+        request_timeout_seconds=1.0,
+        max_retries=3,
+        compress=False,
+        log_level="DEBUG",
+    )
+    return replace(defaults, **overrides)
 
 
 class FakeS3Exceptions:

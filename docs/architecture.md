@@ -26,7 +26,7 @@ the manifest - and the two would eventually disagree.
 ## 2. Shared code is vendored, never published
 
 `common/python` and `common/nodejs` are workspace members. An example imports
-them directly, so they resolve under the editor, pytest, mypy, tsc and vitest
+them directly, so they resolve under the editor, pytest, ty, tsc and vitest
 with no publish step. `just package` copies the resolved source into the release
 zip.
 

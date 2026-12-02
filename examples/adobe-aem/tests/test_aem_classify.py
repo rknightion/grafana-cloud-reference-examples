@@ -33,7 +33,8 @@ class TestCompile:
             compile_key_pattern(r"(?P<tier>")
 
     def test_one_recognised_group_is_enough(self) -> None:
-        assert compile_key_pattern(r"(?P<log_type>aemaccess)")
+        pattern = compile_key_pattern(r"(?P<log_type>aemaccess)")
+        assert from_key("aemaccess", pattern) == {"log_type": "aemaccess"}
 
     def test_unrecognised_groups_alongside_recognised_ones_are_tolerated(self) -> None:
         """A customer may want a named group for readability; that is not an error."""
