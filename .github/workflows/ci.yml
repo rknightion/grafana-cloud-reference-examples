@@ -27,7 +27,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@5e6da81d575a96eb81720dbc9a0fb29f293fd6cc # v1.41.1
+    uses: rknightion/.github/.github/workflows/actionlint.yml@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
 
   # `just check` is the whole local gate, and this job is what makes it enforced
   # rather than aspirational. Not using the shared just-check reusable: that
@@ -158,7 +158,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@5e6da81d575a96eb81720dbc9a0fb29f293fd6cc # v1.41.1
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
 
   # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
   zizmor:
@@ -166,7 +166,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@5e6da81d575a96eb81720dbc9a0fb29f293fd6cc # v1.41.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
     with:
       enforce: true
 
