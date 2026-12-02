@@ -1,7 +1,7 @@
 # uv workspace root. This package ships nothing; it exists so the shared library
 # and every Python example resolve as local path dependencies, which means an
 # example's `from grafana_cloud_common import ...` works in the editor, under
-# pytest and under mypy without a publish step. `just package` vendors the
+# pytest and under ty without a publish step. `just package` vendors the
 # resolved library into the release zip.
 [project]
 name = "grafana-cloud-reference-examples"
@@ -20,8 +20,7 @@ build-backend = "hatchling.build"
 bypass-selection = true
 
 [tool.uv]
-# 0.13.6 is the first uv that knows CPython 3.15.2, the interpreter pinned in
-# .python-version. setup-uv reads this constraint in CI.
+# 0.13.6 is the first uv that knows CPython 3.15.2, pinned in .python-version.
 required-version = ">=0.13.6"
 
 [tool.uv.workspace]
@@ -40,8 +39,9 @@ grafana-cloud-common = { workspace = true }
 
 [dependency-groups]
 dev = [
-  "ruff>=0.14.2",
-  "mypy>=1.18.2",
+  "ruff==0.17.6",
+  "ty==1.0.0",
+  "ast-grep-cli==0.51.3",
   "pytest>=8.4.2",
   "pytest-cov>=7.0.0",
   "cfn-lint>=1.28.0",
@@ -54,6 +54,7 @@ dev = [
 ]
 
 [tool.ruff]
+extend = ".github/python/ruff.toml"
 # Deliberately the OLDEST GA Python runtime in
 # common/cloudformation/conformance.yaml, not the newest and not the local
 # interpreter. The shared library is vendored verbatim into whichever runtime an
@@ -63,11 +64,10 @@ dev = [
 # `except A, B:`, which is a SyntaxError on python3.12 and python3.13. A test in
 # common/python/tests enforces the floor rather than trusting this setting.
 target-version = "py312"
-line-length = 100
-extend-exclude = ["dist", "build", ".tools"]
+extend-exclude = ["dist", "build", ".tools", ".github/privacy/sweep"]
 
 [tool.ruff.lint]
-select = [
+extend-select = [
   "E",    # pycodestyle
   "F",    # pyflakes
   "I",    # isort
@@ -96,19 +96,15 @@ select = [
 "**/tests/**/*.py" = ["S101", "S105", "S106"]
 "**/testing.py" = ["S105", "S106"]
 
-[tool.mypy]
-python_version = "3.15"
-strict = true
-warn_unreachable = true
-# conftest.py is excluded because every tests/ directory has one and they all
-# resolve to the module name `conftest`, which mypy refuses as a duplicate.
-# pytest requires the filename, and adding __init__.py to make them distinct
-# breaks pytest's rootdir-relative imports. The tests themselves stay checked.
-exclude = ["dist/", "build/", "\\.tools/", "conftest\\.py$"]
+[tool.ty.analysis]
+respect-type-ignore-comments = false
 
-[[tool.mypy.overrides]]
-module = ["tests.*", "*.tests.*"]
-disallow_untyped_defs = false
+[tool.ty.environment]
+# These CLI modules are imported by tests via sys.path, not installed as packages.
+extra-paths = ["examples/adobe-aem/dev", "tools"]
+
+[tool.ty.src]
+exclude = ["dist", "build", ".tools", ".github/privacy/sweep"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

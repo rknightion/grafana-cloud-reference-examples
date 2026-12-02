@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Validate every example against the repo's structural contract.
 
 Run through `just lint`, never directly - that is the only supported entry point.

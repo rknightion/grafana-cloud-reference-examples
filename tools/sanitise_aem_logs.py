@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Turn real Adobe Experience Manager Cloud Service logs into committable fixtures.
 
 Real AEM logs carry a lot that must never reach a public repository: the
@@ -561,8 +560,7 @@ def fixture_name(source: Path) -> str:
     """
     stem = source.name
     for suffix in (".gz", ".log"):
-        if stem.endswith(suffix):
-            stem = stem[: -len(suffix)]
+        stem = stem.removesuffix(suffix)
     stem = re.sub(r"\s*\(\d+\)$", "", stem)
     stem = re.sub(r"[_-]\d{4}-\d{2}-\d{2}$", "", stem)
     return f"{stem}.log"
@@ -651,11 +649,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{path.name} -> {target.name} ({count} lines)", file=sys.stderr)
 
     if sensitive and not args.allow_sensitive:
-        print("", file=sys.stderr)
+        print(file=sys.stderr)
         print("REFUSING to treat these fixtures as sanitised. Found:", file=sys.stderr)
         for label, hits in sorted(sensitive.items()):
             print(f"  {hits} line(s) matching {label}", file=sys.stderr)
-        print("", file=sys.stderr)
+        print(file=sys.stderr)
         print(
             "This is the PII that matters, and it is not something to rewrite with a\n"
             "regex: look at the source logs, work out why it is being logged at all,\n"

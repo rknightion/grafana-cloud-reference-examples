@@ -30,8 +30,8 @@ setup:
 # Format Python, TypeScript, Terraform and this justfile in place.
 [group('check')]
 fmt:
-    uv run ruff format .
-    uv run ruff check --fix-only .
+    uv run --all-packages --locked ruff format .
+    uv run --all-packages --locked ruff check --fix-only .
     npm run --silent fmt
     terraform fmt -recursive .
     just --fmt
@@ -39,7 +39,7 @@ fmt:
 # Fail if anything is unformatted. The version-sensitive half of the gate.
 [group('check')]
 fmt-check:
-    uv run ruff format --check .
+    uv run --all-packages --locked ruff format --check .
     npm run --silent fmt-check
     terraform fmt -recursive -check -diff .
     just --fmt --check
@@ -47,22 +47,28 @@ fmt-check:
 # Lint Python, TypeScript, Terraform, CloudFormation and the example manifests.
 [group('check')]
 lint:
-    uv run ruff check .
-    uv run mypy .
+    uv run --all-packages --locked ruff check .
+    uv run --all-packages --locked ast-grep scan
     npm run --silent lint
-    uv run python tools/check_conformance.py
+    uv run --all-packages --locked python tools/check_conformance.py
     just _tflint-all
-    uv run cfn-lint "common/cloudformation/templates/*.yaml" "examples/*/cloudformation/*.yaml"
+    uv run --all-packages --locked cfn-lint "common/cloudformation/templates/*.yaml" "examples/*/cloudformation/*.yaml"
 
-# Run the Python and TypeScript unit tests.
+# Check Python types across the workspace.
+[group('check')]
+typecheck:
+    uv run --all-packages --locked ty check .
+
+# Run the Python, TypeScript and static lint rule tests.
 [group('check')]
 test:
-    uv run pytest
+    uv run --all-packages --locked pytest
     npm test --silent
+    uv run --all-packages --locked ast-grep test
 
 # The complete local gate, and the pre-commit gate. Everything here runs with only the language toolchains installed.
 [group('check')]
-check: public-release-scan fmt-check lint test
+check: public-release-scan fmt-check lint typecheck test
     @echo "check: green"
 
 # Scan the working tree and every reachable Git revision for credentials, environment identity and forbidden filenames.

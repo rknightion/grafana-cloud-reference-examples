@@ -149,10 +149,11 @@ class TestProcessMessages:
         assert outcome.objects_processed == 1
         assert outcome.failed_message_ids == []
 
-    def test_one_bad_object_fails_only_its_own_message(self) -> None:
+    @pytest.mark.parametrize("error_type", [PermanentError, RuntimeError])
+    def test_one_bad_object_fails_only_its_own_message(self, error_type: type[Exception]) -> None:
         def handle(ref: S3ObjectRef) -> int:
             if ref.key == "bad":
-                raise PermanentError("nope")
+                raise error_type("nope")
             return 1
 
         messages = [

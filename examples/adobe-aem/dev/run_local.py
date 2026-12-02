@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Push AEM log data to Grafana Cloud Loki from a laptop, with no AWS involved.
 
 Two modes, both running the **real** parsers, the real labelling and the real
@@ -243,20 +242,27 @@ _PATHS = (
 )
 _COUNTRIES = (("GB", 34), ("US", 28), ("DE", 12), ("FR", 9), ("IN", 7), ("CA", 6), ("AU", 4))
 _POPS = (("LHR", 30), ("IAD", 22), ("FRA", 14), ("CDG", 10), ("BOM", 8), ("YYZ", 8), ("SYD", 8))
+_SYNTHETIC_CHROME_MAJOR = 150
 _AGENTS = (
     (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-        "(KHTML, like Gecko) Version/18.5 Safari/605.1.15",
+        (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+            "(KHTML, like Gecko) Version/18.5 Safari/605.1.15"
+        ),
         34,
     ),
     (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+        (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{_SYNTHETIC_CHROME_MAJOR}.0.0.0 Safari/537.36"
+        ),
         40,
     ),
     (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
-        "(KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1",
+        (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
+            "(KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+        ),
         18,
     ),
     ("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", 5),

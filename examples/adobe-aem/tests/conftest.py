@@ -73,12 +73,12 @@ def load_handler(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
     def _load(**environment: str) -> ModuleType:
         for key, value in environment.items():
             monkeypatch.setenv(key, value)
-        import adobe_aem.handler as handler
+        from adobe_aem import handler
 
         return importlib.reload(handler)
 
     yield _load
-    import adobe_aem.handler as handler
+    from adobe_aem import handler
 
     for key in HANDLER_ENV_KEYS:
         if key not in BASE_ENV:

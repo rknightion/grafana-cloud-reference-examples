@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate the two shipped dashboards as Grafana dashboard schema v2.
 
 The committed artefact is the JSON under `dashboards/` - that is what a customer
@@ -237,9 +236,11 @@ def traffic_dashboard() -> dict[str, Any]:
             "stat",
             [
                 (
-                    f"sum(count_over_time({{{BASE}, {HTTP_TYPES}}} "
-                    f'| status_class="5xx" [$__range]))'
-                    f" / sum(count_over_time({{{BASE}, {HTTP_TYPES}}}[$__range]))",
+                    (
+                        f"sum(count_over_time({{{BASE}, {HTTP_TYPES}}} "
+                        f'| status_class="5xx" [$__range]))'
+                        f" / sum(count_over_time({{{BASE}, {HTTP_TYPES}}}[$__range]))"
+                    ),
                     "5xx ratio",
                 )
             ],
@@ -259,8 +260,11 @@ def traffic_dashboard() -> dict[str, Any]:
             "stat",
             [
                 (
-                    f'sum(count_over_time({{{BASE}, log_type="aemcdn"}} | cache_status="HIT" '
-                    f'[$__range])) / sum(count_over_time({{{BASE}, log_type="aemcdn"}}[$__range]))',
+                    (
+                        f'sum(count_over_time({{{BASE}, log_type="aemcdn"}} | cache_status="HIT" '
+                        f'[$__range])) / sum(count_over_time({{{BASE}, log_type="aemcdn"}}'
+                        "[$__range]))"
+                    ),
                     "hit ratio",
                 )
             ],
@@ -281,8 +285,10 @@ def traffic_dashboard() -> dict[str, Any]:
             "stat",
             [
                 (
-                    f'max(quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
-                    f"| unwrap duration_ms [$__range]))",
+                    (
+                        f'max(quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
+                        f"| unwrap duration_ms [$__range]))"
+                    ),
                     "p99",
                 )
             ],
@@ -329,8 +335,10 @@ def traffic_dashboard() -> dict[str, Any]:
             "timeseries",
             [
                 (
-                    f'sum by (cache_status) (rate({{{BASE}, log_type="aemcdn"}}'
-                    f"[$__rate_interval]))",
+                    (
+                        f'sum by (cache_status) (rate({{{BASE}, log_type="aemcdn"}}'
+                        f"[$__rate_interval]))"
+                    ),
                     "{{cache_status}}",
                 )
             ],
@@ -345,18 +353,24 @@ def traffic_dashboard() -> dict[str, Any]:
             "timeseries",
             [
                 (
-                    f'quantile_over_time(0.50, {{{BASE}, log_type="aemcdn"}} '
-                    f"| unwrap ttfb_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.50, {{{BASE}, log_type="aemcdn"}} '
+                        f"| unwrap ttfb_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p50 {{aem_tier}}",
                 ),
                 (
-                    f'quantile_over_time(0.95, {{{BASE}, log_type="aemcdn"}} '
-                    f"| unwrap ttfb_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.95, {{{BASE}, log_type="aemcdn"}} '
+                        f"| unwrap ttfb_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p95 {{aem_tier}}",
                 ),
                 (
-                    f'quantile_over_time(0.99, {{{BASE}, log_type="aemcdn"}} '
-                    f"| unwrap ttfb_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.99, {{{BASE}, log_type="aemcdn"}} '
+                        f"| unwrap ttfb_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p99 {{aem_tier}}",
                 ),
             ],
@@ -375,18 +389,24 @@ def traffic_dashboard() -> dict[str, Any]:
             "timeseries",
             [
                 (
-                    f'quantile_over_time(0.50, {{{BASE}, log_type="aemrequest"}} '
-                    f"| unwrap duration_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.50, {{{BASE}, log_type="aemrequest"}} '
+                        f"| unwrap duration_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p50 {{aem_tier}}",
                 ),
                 (
-                    f'quantile_over_time(0.95, {{{BASE}, log_type="aemrequest"}} '
-                    f"| unwrap duration_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.95, {{{BASE}, log_type="aemrequest"}} '
+                        f"| unwrap duration_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p95 {{aem_tier}}",
                 ),
                 (
-                    f'quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
-                    f"| unwrap duration_ms [$__interval]) by (aem_tier)",
+                    (
+                        f'quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
+                        f"| unwrap duration_ms [$__interval]) by (aem_tier)"
+                    ),
                     "p99 {{aem_tier}}",
                 ),
             ],
@@ -402,8 +422,10 @@ def traffic_dashboard() -> dict[str, Any]:
             "table",
             [
                 (
-                    f'topk(15, quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
-                    f"| unwrap duration_ms [$__range]) by (path))",
+                    (
+                        f'topk(15, quantile_over_time(0.99, {{{BASE}, log_type="aemrequest"}} '
+                        f"| unwrap duration_ms [$__range]) by (path))"
+                    ),
                     "{{path}}",
                 )
             ],
@@ -431,8 +453,10 @@ def traffic_dashboard() -> dict[str, Any]:
             "table",
             [
                 (
-                    f"topk(15, sum by (path) "
-                    f"(count_over_time({{{BASE}, {HTTP_TYPES}}}[$__range])))",
+                    (
+                        f"topk(15, sum by (path) "
+                        f"(count_over_time({{{BASE}, {HTTP_TYPES}}}[$__range])))"
+                    ),
                     "{{path}}",
                 )
             ],
@@ -557,8 +581,10 @@ def operations_dashboard() -> dict[str, Any]:
             "timeseries",
             [
                 (
-                    f'sum by (level) (rate({{{BASE}, log_type=~"aemerror|aemdispatcher'
-                    f'|aemhttpderror", level=~"warn|error|fatal"}}[$__rate_interval]))',
+                    (
+                        f'sum by (level) (rate({{{BASE}, log_type=~"aemerror|aemdispatcher'
+                        f'|aemhttpderror", level=~"warn|error|fatal"}}[$__rate_interval]))'
+                    ),
                     "{{level}}",
                 )
             ],
@@ -583,8 +609,10 @@ def operations_dashboard() -> dict[str, Any]:
             "stat",
             [
                 (
-                    f'sum(count_over_time({{{BASE}, log_type=~"aemerror|aemdispatcher'
-                    f'|aemhttpderror", level=~"error|fatal"}}[$__range]))',
+                    (
+                        f'sum(count_over_time({{{BASE}, log_type=~"aemerror|aemdispatcher'
+                        f'|aemhttpderror", level=~"error|fatal"}}[$__range]))'
+                    ),
                     "errors",
                 )
             ],
@@ -629,8 +657,10 @@ def operations_dashboard() -> dict[str, Any]:
             "stat",
             [
                 (
-                    f'sum(count_over_time({{{BASE}, log_type="aemrequest"}} '
-                    f'| correlated="false" [$__range]))',
+                    (
+                        f'sum(count_over_time({{{BASE}, log_type="aemrequest"}} '
+                        f'| correlated="false" [$__range]))'
+                    ),
                     "uncorrelated",
                 )
             ],
@@ -650,8 +680,10 @@ def operations_dashboard() -> dict[str, Any]:
             "table",
             [
                 (
-                    f'topk(15, sum by (logger) (count_over_time({{{BASE}, log_type="aemerror", '
-                    f'level=~"warn|error|fatal"}}[$__range])))',
+                    (
+                        f'topk(15, sum by (logger) (count_over_time({{{BASE}, log_type="aemerror", '
+                        f'level=~"warn|error|fatal"}}[$__range])))'
+                    ),
                     "{{logger}}",
                 )
             ],
@@ -679,8 +711,10 @@ def operations_dashboard() -> dict[str, Any]:
             "table",
             [
                 (
-                    f"topk(15, sum by (exception) (count_over_time({{{BASE}, "
-                    f'log_type="aemerror"}} | exception != "" [$__range])))',
+                    (
+                        f"topk(15, sum by (exception) (count_over_time({{{BASE}, "
+                        f'log_type="aemerror"}} | exception != "" [$__range])))'
+                    ),
                     "{{exception}}",
                 )
             ],
@@ -721,8 +755,10 @@ def operations_dashboard() -> dict[str, Any]:
             "timeseries",
             [
                 (
-                    f'sum by (cache_status) (rate({{{BASE}, log_type="aemdispatcher"}}'
-                    f"[$__rate_interval]))",
+                    (
+                        f'sum by (cache_status) (rate({{{BASE}, log_type="aemdispatcher"}}'
+                        f"[$__rate_interval]))"
+                    ),
                     "{{cache_status}}",
                 )
             ],

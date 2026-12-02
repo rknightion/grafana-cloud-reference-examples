@@ -63,14 +63,14 @@ def load_handler(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
     def _load(**environment: str) -> ModuleType:
         for key, value in environment.items():
             monkeypatch.setenv(key, value)
-        import generic_s3.handler as handler
+        from generic_s3 import handler
 
         return importlib.reload(handler)
 
     yield _load
     # Leave the module in the base configuration, so a test that imports it
     # directly rather than through the fixture sees a predictable state.
-    import generic_s3.handler as handler
+    from generic_s3 import handler
 
     for key in HANDLER_ENV_KEYS:
         if key not in BASE_ENV:
