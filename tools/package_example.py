@@ -281,6 +281,7 @@ def _install_third_party(example: Example, build_dir: Path) -> None:
         [
             "uv",
             "export",
+            "--locked",
             "--package",
             example.python_package_name,
             "--no-dev",
@@ -519,7 +520,7 @@ def _git_commit() -> str | None:
             text=True,
             check=True,
         )
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         return None
     return result.stdout.strip() or None
 

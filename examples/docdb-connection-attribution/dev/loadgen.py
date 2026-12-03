@@ -1,5 +1,6 @@
+#!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.15"
 # dependencies = ["pymongo>=4.15,<5"]
 # ///
 """Lab traffic for trying the example against a test DocumentDB cluster. Never run it against
@@ -12,9 +13,9 @@ Run it from somewhere that can reach the cluster (same VPC, or a VPN into it):
   export LAB_USER_PASSWORD=<a throwaway password for the lab users>
   export DOCDB_CA_FILE=global-bundle.pem          # the RDS CA bundle, downloaded beforehand
 
-  uv run dev/loadgen.py setup                     # create lab users, seed a collection
-  uv run dev/loadgen.py load 600                  # 10 minutes: busy apps, a slow report, a leak
-  uv run dev/loadgen.py monitor-user <name>       # optional: least-privilege attributor user
+  ./dev/loadgen.py setup                         # create lab users, seed a collection
+  ./dev/loadgen.py load 600                      # 10 minutes: busy apps, a slow report, a leak
+  ./dev/loadgen.py monitor-user <name>           # optional: least-privilege attributor user
 """
 
 from __future__ import annotations

@@ -83,7 +83,7 @@ aem-dashboards:
     # the environment down to that member and silently uninstalls the others, so
     # a bare `cd examples/adobe-aem && uv run ...` leaves `just test` failing
     # with ModuleNotFoundError for every other example.
-    uv run --all-packages python examples/adobe-aem/dev/build_dashboards.py
+    uv run --all-packages --locked python examples/adobe-aem/dev/build_dashboards.py
 
 # Sanitise real Adobe AEM logs into committable fixtures. Run the publication scan afterwards; this is best-effort and the scan is the gate.
 [group('gen')]
@@ -95,34 +95,34 @@ sanitise-aem-logs source destination="examples/adobe-aem/fixtures" limit="250":
     # repository, so the addresses would be real visitors to a customer's site
     # republished somewhere they were never meant to go. That is the one case
     # the flag exists for.
-    uv run python tools/sanitise_aem_logs.py "{{ source }}" "{{ destination }}" \
+    uv run --locked python tools/sanitise_aem_logs.py "{{ source }}" "{{ destination }}" \
       --limit "{{ limit }}" --ip-addresses replace
 
 # Push adobe-aem data to Loki from this machine, with no AWS. mode is `fixtures` or `synth`.
 [group('dev')]
 aem-push mode="fixtures" *args="":
     # --all-packages: see the note on aem-dashboards.
-    uv run --all-packages python examples/adobe-aem/dev/run_local.py {{ mode }} {{ args }}
+    uv run --all-packages --locked python examples/adobe-aem/dev/run_local.py {{ mode }} {{ args }}
 
 # List every example and the runtime it targets.
 [group('dev')]
 examples:
-    @uv run python tools/check_conformance.py --list
+    @uv run --locked python tools/check_conformance.py --list
 
 # Build one example's release zip into dist/ (lambda code + vendored common + terraform + cloudformation).
 [group('build')]
 package name:
-    uv run python tools/package_example.py {{ name }} --out-dir {{ DIST_DIR }}
+    uv run --locked python tools/package_example.py {{ name }} --out-dir {{ DIST_DIR }}
 
 # Build a release zip for every example.
 [group('build')]
 package-all:
-    uv run python tools/package_example.py --all --out-dir {{ DIST_DIR }}
+    uv run --locked python tools/package_example.py --all --out-dir {{ DIST_DIR }}
 
 # Scaffold a new example from the template. Usage: just new-example my-thing python
 [group('gen')]
 new-example name runtime="python":
-    uv run python tools/new_example.py {{ name }} --runtime {{ runtime }}
+    uv run --locked python tools/new_example.py {{ name }} --runtime {{ runtime }}
 
 # terraform validate every shared module and every example's root module.
 [group('infra')]
@@ -138,8 +138,8 @@ tf-validate: _tf-init-all
 # Lint and template-check every CloudFormation template.
 [group('infra')]
 cfn-validate:
-    uv run cfn-lint "common/cloudformation/templates/*.yaml" "examples/*/cloudformation/*.yaml"
-    uv run python tools/check_conformance.py --cloudformation-only
+    uv run --locked cfn-lint "common/cloudformation/templates/*.yaml" "examples/*/cloudformation/*.yaml"
+    uv run --locked python tools/check_conformance.py --cloudformation-only
 
 # Delete build output. Never touches tracked files.
 [group('build')]

@@ -116,7 +116,7 @@ def parse_clf_timestamp(text: str) -> int | None:
         if len(text) >= 26 and text[21] in "+-":
             offset = int(text[22:24]) * 3600 + int(text[24:26]) * 60
             epoch += -offset if text[21] == "+" else offset
-    except (ValueError, KeyError, IndexError):
+    except ValueError, KeyError, IndexError:
         return None
     return epoch * _NANOS_PER_SECOND
 
@@ -144,7 +144,7 @@ def parse_aem_timestamp(text: str, *, utc_offset_seconds: int = 0) -> int | None
             )
         )
         millis = int(text[20:23]) if len(text) >= 23 and text[19] == "." else 0
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return None
     return (epoch - utc_offset_seconds) * _NANOS_PER_SECOND + millis * 1_000_000
 

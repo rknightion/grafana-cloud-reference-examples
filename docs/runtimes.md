@@ -34,16 +34,13 @@ Three things follow:
 
 <https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html>
 
-Check it before setting a runtime. What follows is the state that shaped this
-repo's defaults, not a fact to trust indefinitely.
+Check it before setting a runtime. The table below lists the runtimes this
+repository allows, not all runtimes AWS supports.
 
 | Runtime | Identifier | Projected deprecation |
 | --- | --- | --- |
 | Python 3.15 | `python3.15` | 2029-06-30 |
-| Python 3.14 | `python3.14` | 2029-06-30 |
-| Python 3.13 | `python3.13` | 2029-06-30 |
 | OS-only (Go, Rust) | `provided.al2023` | 2029-06-30 |
-| Python 3.12 | `python3.12` | 2028-10-31 |
 | Node.js 24 | `nodejs24.x` | 2028-04-30 |
 | Node.js 22 | `nodejs22.x` | 2027-04-30 |
 | Node.js 26 | `nodejs26.x` | preview, not scheduled |
@@ -79,14 +76,14 @@ In Terraform that is a `lifecycle.precondition` on the function; in
 CloudFormation it is a `WaitCondition` that cannot succeed, because
 CloudFormation has no assertion primitive.
 
-## Python floors
+## Python floor
 
-The examples build, test and ship on `python3.15`, and every package requires it.
-`generic-s3` and `adobe-aem` are pure Python, so their templates still offer the older
-GA Python runtimes for customers who pinned one. That is why `tool.ruff.target-version`
-stays at the oldest GA Python in `conformance.yaml`, enforced by
-`common/python/tests/test_syntax_floor.py`. `docdb-connection-attribution` bundles
-compiled wheels and offers `python3.15` only.
+The Python examples build, test and ship on `python3.15`. The shared code is
+copied into each bundle, so Ruff targets the same floor. The syntax check
+compares that target with the oldest Python runtime in the conformance allowlist.
+
+If you pinned an older Python runtime, set it to `python3.15` when deploying a
+new bundle. Existing deployments do not change until you redeploy.
 
 ## Go and Rust: there is no managed runtime, and that is fine
 
