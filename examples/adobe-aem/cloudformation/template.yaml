@@ -231,9 +231,6 @@ Parameters:
     Default: python3.15
     AllowedValues:
       - python3.15
-      - python3.14
-      - python3.13
-      - python3.12
       - nodejs26.x
       - nodejs24.x
       - nodejs22.x

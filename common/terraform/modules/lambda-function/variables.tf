@@ -26,8 +26,6 @@ variable "runtime" {
 
     Deprecation dates as published by AWS, for planning only:
       python3.15      2029-06-30
-      python3.14      2029-06-30
-      python3.13      2029-06-30
       nodejs24.x      2028-04-30
       nodejs22.x      2027-04-30
       provided.al2023 2029-06-30   (OS clock, not a language clock - best for Go/Rust)
@@ -41,11 +39,11 @@ variable "runtime" {
 
   validation {
     condition = contains([
-      "python3.15", "python3.14", "python3.13", "python3.12",
+      "python3.15",
       "nodejs26.x", "nodejs24.x", "nodejs22.x",
       "provided.al2023",
     ], var.runtime)
-    error_message = "runtime must be a currently supported Amazon Linux 2023 runtime."
+    error_message = "runtime must be an Amazon Linux 2023 runtime offered by this module."
   }
 }
 

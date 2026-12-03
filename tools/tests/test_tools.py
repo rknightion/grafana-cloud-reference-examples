@@ -222,7 +222,7 @@ class TestConformanceRules:
             {
                 "LambdaRuntime": {
                     "Default": "nodejs26.x",
-                    "AllowedValues": ["python3.14", "nodejs26.x"],
+                    "AllowedValues": ["python3.15", "nodejs26.x"],
                 }
             },
             rules,
@@ -234,7 +234,7 @@ class TestConformanceRules:
     def test_a_free_text_runtime_fails(self, rules: dict[str, Any]) -> None:
         report = conformance.Report()
         conformance._check_runtime_parameter(
-            "t.yaml", {"LambdaRuntime": {"Default": "python3.14"}}, rules, report
+            "t.yaml", {"LambdaRuntime": {"Default": "python3.15"}}, rules, report
         )
         assert not report.ok
         assert "no AllowedValues" in report.failures[0]
@@ -243,7 +243,7 @@ class TestConformanceRules:
         report = conformance.Report()
         conformance._check_runtime_parameter(
             "t.yaml",
-            {"LambdaRuntime": {"Default": "python3.14", "AllowedValues": ["python3.14", "go1.x"]}},
+            {"LambdaRuntime": {"Default": "python3.15", "AllowedValues": ["python3.15", "go1.x"]}},
             rules,
             report,
         )

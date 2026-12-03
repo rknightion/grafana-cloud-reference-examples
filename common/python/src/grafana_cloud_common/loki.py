@@ -281,7 +281,7 @@ class LokiClient:
         status = exc.code
         try:
             detail = exc.read().decode(errors="replace")[:512]
-        except (OSError, ValueError):
+        except OSError, ValueError:
             # ValueError: the body was already consumed and closed.
             detail = "<body unavailable>"
         finally:

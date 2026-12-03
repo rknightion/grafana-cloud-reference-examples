@@ -4,14 +4,9 @@ The shared library is copied verbatim into an example's deployment package, so
 its syntax floor is whichever Python runtime an example is allowed to select -
 not the local interpreter, and not the newest runtime.
 
-This exists because the formatter got this wrong once and nothing noticed. At
-``target-version = "py314"`` ruff rewrites ``except (A, B):`` into PEP 758
-``except A, B:``, which is valid on 3.14 and a SyntaxError on 3.12 and 3.13. The
-whole gate stayed green because every check ran on 3.14.
-
-The floor is read from ``common/cloudformation/conformance.yaml`` rather than
-hardcoded, so retiring a runtime automatically raises it and there is no second
-copy of the fact to drift.
+Ruff can rewrite valid code into syntax that needs a newer Python. Read the
+floor from ``common/cloudformation/conformance.yaml`` and check that the source
+parses at that floor and that Ruff targets it.
 """
 
 from __future__ import annotations
@@ -27,8 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFORMANCE = REPO_ROOT / "common" / "cloudformation" / "conformance.yaml"
 
 # Directories whose contents are vendored into a deployment package, plus the
-# tools, which run on a developer's or CI's interpreter and are held to the same
-# floor so a contributor on an older Python can still build a release.
+# tools, which run on the same minimum Python version as the examples.
 VENDORED_ROOTS = (
     REPO_ROOT / "common" / "python" / "src",
     REPO_ROOT / "examples",
@@ -67,7 +61,7 @@ FLOOR = oldest_supported_python()
 def test_the_floor_is_discoverable() -> None:
     """Guards the guard: a conformance.yaml rename would otherwise make every
     parametrised case below vanish and the suite still pass."""
-    assert FLOOR >= (3, 9)
+    assert FLOOR >= (3, 15), f"old Lambda syntax floor refused: {FLOOR}"
     assert len(SOURCES) > 10, f"only found {len(SOURCES)} python files to check"
 
 

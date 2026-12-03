@@ -55,15 +55,10 @@ dev = [
 
 [tool.ruff]
 extend = ".github/python/ruff.toml"
-# Deliberately the OLDEST GA Python runtime in
-# common/cloudformation/conformance.yaml, not the newest and not the local
-# interpreter. The shared library is vendored verbatim into whichever runtime an
-# example selects, so its syntax floor is that oldest runtime.
-#
-# Concretely: at py314 the formatter rewrites `except (A, B):` into PEP 758
-# `except A, B:`, which is a SyntaxError on python3.12 and python3.13. A test in
-# common/python/tests enforces the floor rather than trusting this setting.
-target-version = "py312"
+# Match the Python floor in common/cloudformation/conformance.yaml. The shared
+# library is copied verbatim into the deployment bundle, so Ruff must not emit
+# syntax newer than the oldest runtime an example can select.
+target-version = "py315"
 extend-exclude = ["dist", "build", ".tools", ".github/privacy/sweep"]
 
 [tool.ruff.lint]

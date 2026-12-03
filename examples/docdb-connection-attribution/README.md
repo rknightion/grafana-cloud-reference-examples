@@ -219,9 +219,10 @@ aws cloudformation deploy \
    few. `false` means the audit read is still working through a backlog; it resumes where it
    stopped on the next run.
 
-To see a leak on a test cluster, `dev/loadgen.py load 600` runs two ordinary apps, a slow report
-that keeps a few connections active, and one app that opens 25 connections per instance and never
-closes them.
+From this example's directory, run `./dev/loadgen.py load 600` to see a leak on a test cluster.
+The script uses uv to select Python and install its dependencies. It runs two ordinary apps,
+a slow report that keeps a few connections active, and one app that opens 25 connections per
+instance and never closes them.
 
 ## Configuration
 
