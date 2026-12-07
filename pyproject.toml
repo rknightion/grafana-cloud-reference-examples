@@ -40,7 +40,7 @@ grafana-cloud-common = { workspace = true }
 [dependency-groups]
 dev = [
   "ruff==0.17.6",
-  "ty==1.0.0",
+  "ty==1.1.0",
   "ast-grep-cli==0.51.3",
   "pytest>=8.4.2",
   "pytest-cov>=7.0.0",
