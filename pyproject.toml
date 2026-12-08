@@ -105,6 +105,7 @@ exclude = ["dist", "build", ".tools", ".github/privacy/sweep"]
 minversion = "8.0"
 testpaths = [
   "common/python/tests",
+  "examples/adobe-aem/tests",
   "examples/docdb-connection-attribution/tests",
   "examples/generic-s3/tests",
   "tools/tests",
