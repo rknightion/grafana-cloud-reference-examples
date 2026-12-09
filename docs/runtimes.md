@@ -82,8 +82,12 @@ The Python examples build, test and ship on `python3.15`. The shared code is
 copied into each bundle, so Ruff targets the same floor. The syntax check
 compares that target with the oldest Python runtime in the conformance allowlist.
 
-If you pinned an older Python runtime, set it to `python3.15` when deploying a
-new bundle. Existing deployments do not change until you redeploy.
+When upgrading an existing deployment, set the Terraform `runtime` variable or
+the CloudFormation `LambdaRuntime` parameter to `python3.15`. In Terraform, you
+can instead remove the override to use the default. Deploy the new bundle with
+that runtime. The templates reject older Python runtime values; Python 3.13 and
+earlier also cannot parse syntax in the shared code. Existing deployments do not
+change until you redeploy.
 
 ## Go and Rust: there is no managed runtime, and that is fine
 

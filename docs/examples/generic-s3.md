@@ -67,6 +67,8 @@ Rough steady-state AWS cost for a few thousand objects a day is cents; see
 
 ## Deploy it
 
+If you are upgrading an existing deployment, check the [Python runtime upgrade](../runtimes.md#python-floor) before deploying the new bundle.
+
 ### Terraform
 
 ```bash

@@ -9,16 +9,17 @@ just new-example my-thing          # python is the default
 That writes a complete example that already passes the structural checks:
 manifest, README skeleton, handler, tests, a Terraform root module wired to the
 shared modules, and a CloudFormation template copied from the canonical
-reference. Three edits are then required, and the generator prints them:
+reference. Four edits are then required, and the generator prints them:
 
 1. `pyproject.toml` - add `"examples/my-thing"` to `tool.uv.workspace.members`
-2. `release-please-config.json` - add the package entry, and the same path with
-   version `0.1.0` in `.release-please-manifest.json`
+2. `release-please-config.json` - add the package entry with the `uv.lock` entry
+   in `extra-files`, and the same path with version `0.1.0` in `.release-please-manifest.json`
 3. `examples/my-thing/example.yaml` - fill in `title` and `summary`
+4. `README.md` - add the example to the table
 
-Then `just setup && just check`.
+Run `uv lock` to update the workspace lockfile, then `just setup && just check`.
 
-These three are deliberately not generated. Each is a reviewed edit to a file
+These edits are deliberately not generated. Each is a reviewed edit to a file
 that governs the whole repo, and a generator silently appending to them is how a
 release ends up publishing the wrong thing.
 
