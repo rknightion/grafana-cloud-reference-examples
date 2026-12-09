@@ -87,6 +87,8 @@ a manual step.
 
 ## Deploy it
 
+If you are upgrading an existing deployment, check the [Python runtime upgrade](../runtimes.md#python-floor) before deploying the new bundle.
+
 ### Terraform
 
 ```bash

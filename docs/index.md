@@ -61,6 +61,8 @@ writes. See [Grafana Cloud credentials](grafana-cloud-credentials.md).
 
 ## Working on this repository
 
+The Python workspace requires Python 3.15 and `uv` 0.13.6 or later.
+
 ```bash
 just setup     # Python workspace, Node workspace, Terraform providers
 just check     # the whole gate: fmt, lint, test, IaC validate, conformance
