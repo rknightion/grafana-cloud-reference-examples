@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-python-v0.2.0...common-python-v0.3.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* require python 3.15 for examples and tooling ([#142](https://github.com/rknightion/grafana-cloud-reference-examples/issues/142))
+* docdb-connection-attribution now accepts only python3.15, because its bundled compiled wheels are built for that version.
+
+### Features
+
+* move the examples to python 3.15 ([#87](https://github.com/rknightion/grafana-cloud-reference-examples/issues/87)) ([3ba061d](https://github.com/rknightion/grafana-cloud-reference-examples/commit/3ba061d56828a844f7f4009f2d1c2edf7ee24f63))
+
+
+### Bug fixes
+
+* require python 3.15 for examples and tooling ([#142](https://github.com/rknightion/grafana-cloud-reference-examples/issues/142)) ([aff0ee7](https://github.com/rknightion/grafana-cloud-reference-examples/commit/aff0ee7ae94828047dc06ec01e0867bd3405f636))
+
 ## [0.2.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-python-v0.1.0...common-python-v0.2.0) (2026-10-08)
 
 
