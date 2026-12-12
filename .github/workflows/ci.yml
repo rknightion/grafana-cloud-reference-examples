@@ -56,11 +56,11 @@ jobs:
         run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y ripgrep
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+        uses: rknightion/.github/.github/actions/setup-just@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
       - name: Install uv
         # uv reads .python-version when the workspace recipes run.
-        uses: rknightion/.github/.github/actions/setup-uv@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+        uses: rknightion/.github/.github/actions/setup-uv@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -119,10 +119,10 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+        uses: rknightion/.github/.github/actions/setup-just@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
       - name: Install uv
-        uses: rknightion/.github/.github/actions/setup-uv@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+        uses: rknightion/.github/.github/actions/setup-uv@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
       - run: just package-all
 
