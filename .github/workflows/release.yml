@@ -59,7 +59,7 @@ jobs:
       # "action_required".
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@764a06c77ead4f5662e078952363377fe33f2746 # v1.50.5
+        uses: rknightion/.github/.github/actions/broker-token@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -119,7 +119,7 @@ jobs:
       # the release would sit merged but untagged, with nothing reporting it.
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@764a06c77ead4f5662e078952363377fe33f2746 # v1.50.5
+        uses: rknightion/.github/.github/actions/broker-token@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -244,7 +244,7 @@ jobs:
 
       - name: Install just
         if: steps.scope.outputs.example != ''
-        uses: rknightion/.github/.github/actions/setup-just@764a06c77ead4f5662e078952363377fe33f2746 # v1.50.5
+        uses: rknightion/.github/.github/actions/setup-just@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
 
       - name: Install uv
         if: steps.scope.outputs.example != ''
