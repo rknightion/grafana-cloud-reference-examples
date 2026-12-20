@@ -71,8 +71,9 @@ active, idle and unattributed Amazon DocumentDB connections by database user and
 
 Grab the latest bundle for the example you want from
 [Releases](https://github.com/rknightion/grafana-cloud-reference-examples/releases). Tags are
-per-example, so `generic-s3-v0.3.0` only ever changes `generic-s3`.
+per-example, so `generic-s3-v0.3.0` only ever changes `generic-s3`. <!-- x-release-please-version -->
 
+<!-- x-release-please-start-version -->
 ```bash
 # Download a self-contained example bundle (pick the tag you want from Releases)
 gh release download generic-s3-v0.3.0 \
@@ -87,11 +88,13 @@ cp terraform.tfvars.example terraform.tfvars
 $EDITOR terraform.tfvars
 terraform init && terraform apply
 ```
+<!-- x-release-please-end -->
 
 Every bundle contains the function code, its vendored shared library (no Lambda layers or external
 package registries required), a Terraform root module and an equivalent single-file CloudFormation
 template. Pick one; they deploy the same resources.
 
+<!-- x-release-please-start-version -->
 ```text
 generic-s3-0.3.0.zip
 ├── README.md               prerequisites, deploy, verify, troubleshoot
@@ -102,6 +105,7 @@ generic-s3-0.3.0.zip
 ├── MANIFEST.json           version, runtime, and the sha256 of lambda.zip
 └── LICENSE
 ```
+<!-- x-release-please-end -->
 
 Every example README follows the same shape, so once you have deployed one the
 next is familiar: what you need before you start, what it creates in your AWS
