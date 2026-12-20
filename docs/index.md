@@ -36,13 +36,14 @@ parser. For DocumentDB, see [DocumentDB connection attribution](examples/docdb-c
 
 Grab the latest zip for the example you want from
 [Releases](https://github.com/rknightion/grafana-cloud-reference-examples/releases). Tags are
-per-example, so `generic-s3-v1.2.0` only ever changes `generic-s3`.
+per-example, so `generic-s3-v0.3.0` only ever changes `generic-s3`. <!-- x-release-please-version -->
 
 The zip contains the function code, the shared library it needs, a Terraform root module and an
 equivalent single-file CloudFormation template. Pick one; they deploy the same thing.
 
+<!-- x-release-please-start-version -->
 ```
-generic-s3-v1.2.0.zip
+generic-s3-0.3.0.zip
 ├── README.md               prerequisites, deploy, verify, troubleshoot
 ├── lambda.zip              ready to upload, or let the IaC upload it
 ├── terraform/              root module + vendored modules/, no backend block
@@ -51,6 +52,7 @@ generic-s3-v1.2.0.zip
 ├── MANIFEST.json           version, runtime, and the sha256 of lambda.zip
 └── LICENSE
 ```
+<!-- x-release-please-end -->
 
 Every example README follows the same shape, so once you have deployed one the next is familiar:
 what you need before you start, what it creates in your AWS account, deploy it, check it worked,

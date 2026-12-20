@@ -62,6 +62,14 @@
           "type": "toml",
           "path": "/uv.lock",
           "jsonpath": "$.package[?(@.name.value=='grafana-cloud-example-generic-s3')].version"
+        },
+        {
+          "type": "generic",
+          "path": "/README.md"
+        },
+        {
+          "type": "generic",
+          "path": "/docs/index.md"
         }
       ]
     }
