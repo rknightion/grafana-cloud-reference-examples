@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: contributor
+---
+
 # How the repo fits together
 
 Read this before changing the packaging, the release flow or the conformance

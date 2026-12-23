@@ -1,6 +1,8 @@
 ---
 title: Generic S3 to Loki
 description: An AWS Lambda that ships files landing in an S3 bucket to Grafana Cloud Loki. Format-agnostic - text, JSON Lines, JSON array or CSV, optionally gzipped.
+kind: guide
+reader: operator
 ---
 
 # generic-s3: S3 files to Grafana Cloud Loki

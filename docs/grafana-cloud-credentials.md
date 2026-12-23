@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Grafana Cloud credentials
 
 Read this before wiring auth in an example, or when a push is returning 401.

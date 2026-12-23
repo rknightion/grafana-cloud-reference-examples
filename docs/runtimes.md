@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: contributor
+---
+
 # Choosing and bumping a Lambda runtime
 
 Read this before setting or changing a runtime in any example.

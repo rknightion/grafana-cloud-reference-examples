@@ -1,6 +1,8 @@
 ---
 title: Adobe AEM to Loki
 description: An AWS Lambda that ships Adobe Experience Manager Cloud Service logs from S3, with all seven log types parsed, into Grafana Cloud Loki. Two dashboards included.
+kind: guide
+reader: operator
 ---
 
 # adobe-aem: Adobe Experience Manager Cloud Service logs to Grafana Cloud Loki

@@ -1,6 +1,8 @@
 ---
 title: DocumentDB connection attribution
 description: A scheduled Lambda that joins Amazon DocumentDB's open-connection list to its audit log, attributing idle connections to the database user that opened them, exported as OTLP gauges of active, idle and total connections by user and role, with a dashboard.
+kind: guide
+reader: operator
 ---
 
 # docdb-connection-attribution: which database user is holding DocumentDB connections open
