@@ -49,6 +49,9 @@ jobs:
           # history half of the scan would pass while covering nothing.
           fetch-depth: 0
 
+      - name: Check the docs
+        uses: rknightion/.github/.github/actions/docs-check@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+
       - name: Ensure ripgrep
         # The publication scan refuses to run without it rather than silently
         # matching nothing, so a missing rg fails the gate loudly - but it is

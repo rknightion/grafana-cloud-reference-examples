@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: contributor
+---
+
 # Adding an example
 
 ## Start it

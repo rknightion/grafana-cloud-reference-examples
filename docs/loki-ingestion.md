@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: contributor
+---
+
 # Pushing to Loki: labels, timestamps, batching
 
 Read this before choosing labels, setting timestamps, or tuning batch sizes.

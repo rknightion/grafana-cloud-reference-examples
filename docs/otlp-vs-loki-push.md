@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: contributor
+---
+
 # OTLP logs or a direct Loki push?
 
 **Direct Loki push, for the kind of work this repo does.** OTLP logs is a real
