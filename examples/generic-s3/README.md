@@ -297,19 +297,14 @@ what your deployment mode requires:
   `use_sqs = false`). If it is missing, reapply Terraform or restore the trigger
   in your own bucket configuration if Terraform does not manage it.
 
-**`401` in the function logs.** Three different causes, and the body tells you
-which:
+**`401` or `403` in the function logs.** Check that the tenant ID matches the
+Cloud Access Policy token, that the token is still valid, and that it has the
+`logs:write` scope. A Grafana service account token will not work here.
 
-| Body | Cause |
-| --- | --- |
-| `invalid authentication credentials` | Wrong tenant id for that token, or a Grafana service-account token instead of a Cloud Access Policy token. |
-| `invalid scope requested` | Live token, but its policy lacks `logs:write`. |
-| `invalid token` | Revoked or malformed. |
-
-**`400` with `entry too far behind`.** The data's own timestamps are older than
-your tenant's `reject_old_samples_max_age`. Set `MAX_TIMESTAMP_AGE_SECONDS`, or
-clear `TIMESTAMP_FIELD` so lines are stamped at ingestion, or ask Grafana support
-to raise the limit for a one-off backfill.
+**`400` while backfilling old logs.** Check whether the event timestamps are
+older than your tenant's `reject_old_samples_max_age`. Set
+`MAX_TIMESTAMP_AGE_SECONDS`, clear `TIMESTAMP_FIELD` to stamp lines at ingestion,
+or ask Grafana support to raise the limit for a one-off backfill.
 
 **`429` in the logs, and things are slow.** You are hitting your tenant's rate
 limit, usually on a first run against a bucket with a large backlog. Set
@@ -319,7 +314,7 @@ limit, usually on a first run against a bucket with a large backlog. Set
 always the `{}`-versus-`|` mistake above. Try the bare `{service_name="..."}`
 selector with no pipeline at all, over *Last 6 hours*.
 
-**AccessDenied on GetObject.** The role is scoped to `source_prefix`. If you
+**S3 access denied.** The role is scoped to `source_prefix`. If you
 changed the prefix after applying, re-apply so the policy follows.
 
 **Lines appear twice.** Expected after a retry: delivery is at-least-once. By
@@ -328,9 +323,22 @@ new timestamps and Loki keeps both copies. Set `TIMESTAMP_FIELD` and a
 redelivered line carries the same event time, which Loki usually collapses. See
 [Pushing to Loki](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/docs/loki-ingestion.md#delivery-is-at-least-once).
 
-**Something is in the dead-letter queue.** The message carries the original S3
-notification, so redriving it after a fix reprocesses exactly the objects that
-failed:
+**Something is in the dead-letter queue.** Match the object URI in the original
+S3 notification to the Lambda `object failed` log. The log gives the `reason`
+and `failure_class` without including log lines or Loki response bodies.
+
+- `retryable`: redrive after the underlying problem clears, for example after a
+  Loki outage ends or after you reduce concurrency to stay within the rate limit.
+  If the reason says the error was unexpected, investigate before redriving.
+- `permanent`: do not redrive unchanged. Fix a configuration problem such as
+  missing permissions first. For bad input, upload a corrected object instead
+  of replaying its old notification. Do not redrive a notification for an
+  object or version that is gone.
+
+The command below moves the whole queue, not selected messages. Use it only
+when all queued messages are safe to retry. Redrive reprocesses every object in
+each notification and may duplicate lines from objects or batches that already
+shipped.
 
 ```bash
 # Terraform

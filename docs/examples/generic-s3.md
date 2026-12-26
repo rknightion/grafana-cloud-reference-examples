@@ -235,17 +235,13 @@ SQS requests per notification.
   it is missing, reapply Terraform or restore the trigger in your own bucket configuration if
   Terraform does not manage it.
 
-**`401` in the function logs.**
+**`401` or `403` in the function logs.** Check that the Cloud Access Policy token is valid for the
+configured tenant ID and has the `logs:write` scope. The function does not log Loki response
+bodies because they can contain submitted data.
 
-| Body | Cause |
-| --- | --- |
-| `invalid authentication credentials` | Wrong tenant id for that token, or a Grafana service-account token instead of a Cloud Access Policy token. |
-| `invalid scope requested` | Live token, but its policy lacks `logs:write`. |
-| `invalid token` | Revoked or malformed. |
-
-**`400` with `entry too far behind`.** The data's own timestamps are older than your tenant's
-`reject_old_samples_max_age`. Set `MAX_TIMESTAMP_AGE_SECONDS`, clear `TIMESTAMP_FIELD` so lines are
-stamped at ingestion, or ask Grafana support to raise the limit for a one-off backfill.
+**`400` while backfilling old logs.** Check whether the event timestamps are older than your
+tenant's `reject_old_samples_max_age`. Set `MAX_TIMESTAMP_AGE_SECONDS`, clear `TIMESTAMP_FIELD` to
+stamp lines at ingestion, or ask Grafana support to raise the limit for a one-off backfill.
 
 **`429` in the logs, and things are slow.** You are hitting your tenant's rate limit. Set
 `reserved_concurrency` to a real number (start with 10) so the fan-out is bounded.
@@ -257,8 +253,13 @@ See the [S3 line size limit](#s3-line-size-limit) for how to change the input or
 `{}`-versus-`|` mistake above. Try the bare `{service_name="..."}` selector with no pipeline at
 all, over *Last 6 hours*.
 
-**AccessDenied on GetObject.** The role is scoped to `source_prefix`. If you changed the prefix
-after applying, re-apply so the policy follows.
+**S3 access denied.** The role is scoped to `source_prefix`. If you changed the prefix after
+applying, re-apply so the policy follows.
+
+**Something is in the dead-letter queue.** Check the `object failed` log for each object in the
+notification. See the
+[redrive runbook](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/generic-s3/README.md#troubleshooting)
+before moving messages back to the source queue.
 
 ## Limitations
 

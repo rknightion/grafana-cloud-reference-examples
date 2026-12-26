@@ -112,24 +112,30 @@ def validate_labels(labels: Mapping[str, str]) -> None:
     that no amount of retrying changes.
     """
     if not labels:
-        raise PermanentError("a Loki stream needs at least one label")
+        reason = "a Loki stream needs at least one label"
+        raise PermanentError(reason, log_reason=reason)
     if len(labels) > MAX_LABELS_PER_STREAM:
         raise PermanentError(
             f"{len(labels)} labels exceeds the {MAX_LABELS_PER_STREAM} label ceiling: "
-            f"{sorted(labels)}. Move high-cardinality values to structured metadata."
+            f"{sorted(labels)}. Move high-cardinality values to structured metadata.",
+            log_reason="Loki label ceiling exceeded; move extra labels to structured metadata",
         )
     for name, value in labels.items():
         if not _LABEL_NAME_RE.match(name):
             raise PermanentError(
-                f"label name {name!r} is not valid Loki syntax (need [a-zA-Z_][a-zA-Z0-9_]*)"
+                f"label name {name!r} is not valid Loki syntax (need [a-zA-Z_][a-zA-Z0-9_]*)",
+                log_reason="invalid Loki label name",
             )
         if name.lower() in BANNED_LABEL_NAMES:
             raise PermanentError(
                 f"label {name!r} is high-cardinality and banned. Pass it as structured "
-                f"metadata on the entry instead. See docs/loki-ingestion.md."
+                f"metadata on the entry instead. See docs/loki-ingestion.md.",
+                log_reason="high-cardinality Loki label; move it to structured metadata",
             )
         if not value:
-            raise PermanentError(f"label {name!r} has an empty value")
+            raise PermanentError(
+                f"label {name!r} has an empty value", log_reason="empty Loki label"
+            )
 
 
 # One stream: its label set, and the entries belonging to it. A pair rather than
@@ -261,12 +267,17 @@ class LokiClient:
                         attempt=attempt,
                     )
                     return line_count
-                last_error = RetryableError(f"unexpected Loki status {status}")
+                reason = f"unexpected Loki HTTP {status}"
+                last_error = RetryableError(reason, log_reason=reason)
             except urllib.error.HTTPError as exc:
                 last_error = self._classify_http_error(exc, attempt=attempt)
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                last_error = RetryableError(f"Loki transport error: {exc}")
-                _LOG.warning("loki push transport failure", attempt=attempt, cause=str(exc))
+                last_error = RetryableError(
+                    f"Loki transport error: {exc}", log_reason="Loki transport error"
+                )
+                _LOG.warning(
+                    "loki push transport failure", attempt=attempt, error_type=type(exc).__name__
+                )
 
             if isinstance(last_error, PermanentError):
                 raise last_error
@@ -274,21 +285,17 @@ class LokiClient:
                 time.sleep(self._backoff_seconds(attempt, last_error))
 
         raise RetryableError(
-            f"Loki push failed after {self._config.max_retries} attempts: {last_error}"
+            f"Loki push failed after {self._config.max_retries} attempts: {last_error}",
+            log_reason=last_error.log_reason if isinstance(last_error, RetryableError) else None,
         )
 
-    def _classify_http_error(self, exc: urllib.error.HTTPError, *, attempt: int) -> Exception:
+    def _classify_http_error(
+        self, exc: urllib.error.HTTPError, *, attempt: int
+    ) -> RetryableError | PermanentError:
         status = exc.code
-        try:
-            detail = exc.read().decode(errors="replace")[:512]
-        except OSError, ValueError:
-            # ValueError: the body was already consumed and closed.
-            detail = "<body unavailable>"
-        finally:
-            # An HTTPError owns a file object. Leaving it open leaks a descriptor
-            # per failed push in a warm container, and raises a ResourceWarning
-            # at some unrelated point later.
-            exc.close()
+        reason = f"Loki HTTP {status}"
+        # Loki may echo submitted data. Close the response without reading its body.
+        exc.close()
 
         if status in _RETRYABLE_STATUSES:
             retry_after = _parse_retry_after(exc.headers.get("Retry-After"))
@@ -297,9 +304,8 @@ class LokiClient:
                 status=status,
                 attempt=attempt,
                 retry_after_seconds=retry_after,
-                detail=detail,
             )
-            return RetryableError(f"Loki {status}: {detail}", retry_after_seconds=retry_after)
+            return RetryableError(reason, retry_after_seconds=retry_after, log_reason=reason)
 
         if status in (401, 403):
             # Retry once with a freshly fetched token, in case of rotation, then
@@ -307,14 +313,10 @@ class LokiClient:
             if attempt == 1:
                 _LOG.warning("loki push unauthorised, refreshing credential", status=status)
                 self._auth_header = None
-                return RetryableError(f"Loki {status}: {detail}")
-            return PermanentError(
-                f"Loki {status}: {detail}. Check the tenant id and that the Cloud "
-                f"Access Policy token carries the logs:write scope.",
-                status=status,
-            )
+                return RetryableError(reason, log_reason=reason)
+            reason += ": check the tenant ID, token and logs:write scope"
 
-        return PermanentError(f"Loki {status}: {detail}", status=status)
+        return PermanentError(reason, status=status, log_reason=reason)
 
     def _backoff_seconds(self, attempt: int, error: Exception | None) -> float:
         """Exponential backoff with full jitter, capped, honouring Retry-After.

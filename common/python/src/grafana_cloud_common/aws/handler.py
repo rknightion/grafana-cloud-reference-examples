@@ -18,7 +18,12 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import unquote_plus
 
-from grafana_cloud_common.errors import PermanentError
+from grafana_cloud_common.errors import (
+    ConfigError,
+    GrafanaCloudError,
+    PermanentError,
+    RetryableError,
+)
 from grafana_cloud_common.log import get_logger
 
 from .s3 import S3ObjectRef
@@ -35,6 +40,7 @@ _S3_TEST_EVENT_SERVICE = "Amazon S3"
 # permanent, so it does not loop, but it still costs an invocation and puts a
 # misleading error in the log. Filtered here instead.
 _IGNORED_EVENT_PREFIXES = ("ObjectRemoved",)
+_MAX_FAILURE_REASON_LENGTH = 256
 
 
 class LambdaContext(Protocol):
@@ -269,7 +275,26 @@ def process_messages(
             except Exception as exc:  # noqa: BLE001 - one bad object must not fail the batch
                 failed = True
                 outcome.objects_failed += 1
-                _LOG.error("object failed", uri=ref.uri, error_type=type(exc).__name__)
+                permanent = isinstance(exc, (PermanentError, ConfigError))
+                if isinstance(exc, ConfigError):
+                    fallback = "invalid configuration"
+                elif permanent:
+                    fallback = "object cannot be processed as submitted"
+                elif isinstance(exc, RetryableError):
+                    fallback = "temporary failure; retry budget exhausted"
+                else:
+                    fallback = "unexpected error; investigate before redriving"
+                reason = exc.log_reason if isinstance(exc, GrafanaCloudError) else None
+                _LOG.error(
+                    "object failed",
+                    # Tracebacks can include raw payload text in a chained exception.
+                    exc_info=False,
+                    uri=ref.uri,
+                    message_id=message.message_id,
+                    error_type=type(exc).__name__,
+                    failure_class="permanent" if permanent else "retryable",
+                    reason=(reason or fallback)[:_MAX_FAILURE_REASON_LENGTH],
+                )
         if failed and message.message_id:
             outcome.failed_message_ids.append(message.message_id)
 

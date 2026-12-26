@@ -190,7 +190,9 @@ class S3ObjectReader:
             yield from self._records(self._physical_lines(buffered, ref), resolved, ref)
         except gzip.BadGzipFile as exc:
             # The object is not gzip despite its key. No retry can change that.
-            raise ParseError(f"{ref.uri}: not a gzip stream: {exc}") from exc
+            raise ParseError(
+                f"{ref.uri}: not a gzip stream: {exc}", log_reason="not a gzip stream"
+            ) from exc
         except (OSError, EOFError) as exc:
             # Everything else that surfaces here is a read failure rather than a
             # content failure: a socket reset, a read timeout, or a stream that
@@ -198,7 +200,9 @@ class S3ObjectReader:
             # blip as permanent means the object is never processed at all. A
             # genuinely truncated object still lands in the DLQ once the
             # redelivery count is spent.
-            raise RetryableError(f"{ref.uri}: read failed: {exc}") from exc
+            raise RetryableError(
+                f"{ref.uri}: read failed: {exc}", log_reason="S3 read failed"
+            ) from exc
         finally:
             body.close()
 
@@ -220,7 +224,8 @@ class S3ObjectReader:
             encoded = encoder.encode(content)
             remaining -= len(encoded)
             if remaining < 0:
-                raise ParseError(f"{ref.uri}: line exceeds max_line_bytes ({self._max_line_bytes})")
+                reason = f"line exceeds max_line_bytes ({self._max_line_bytes})"
+                raise ParseError(f"{ref.uri}: {reason}", log_reason=reason)
             if utf8 and not content.isascii():
                 part = encoded.decode("utf-8", errors="replace") + part[len(content) :]
             parts.append(part)
@@ -254,9 +259,8 @@ class S3ObjectReader:
                     try:
                         parsed = json.loads(line)
                     except json.JSONDecodeError as exc:
-                        raise ParseError(
-                            f"{ref.uri}: line {line_number} is not valid JSON: {exc}"
-                        ) from exc
+                        reason = f"line {line_number} is not valid JSON"
+                        raise ParseError(f"{ref.uri}: {reason}: {exc}", log_reason=reason) from exc
                     yield index, json.dumps(parsed, separators=(",", ":"), default=str)
 
             case RecordFormat.CSV:
@@ -266,7 +270,9 @@ class S3ObjectReader:
                 delimiter = "\t" if base.endswith(".tsv") else ","
                 reader = csv.DictReader(text, delimiter=delimiter)
                 if reader.fieldnames is None:
-                    raise ParseError(f"{ref.uri}: CSV has no header row")
+                    raise ParseError(
+                        f"{ref.uri}: CSV has no header row", log_reason="CSV has no header row"
+                    )
                 for index, row in enumerate(reader, start=1):
                     # None keys appear when a row has more fields than the header;
                     # keep the data, make the anomaly visible in the line itself.
@@ -286,12 +292,15 @@ class S3ObjectReader:
         if len(payload) > self._max_json_bytes:
             raise ParseError(
                 f"{ref.uri}: JSON document exceeds max_json_bytes "
-                f"({self._max_json_bytes} bytes). Re-export as JSON Lines."
+                f"({self._max_json_bytes} bytes). Re-export as JSON Lines.",
+                log_reason="JSON document exceeds max_json_bytes; re-export as JSON Lines",
             )
         try:
             document = json.loads(payload.decode(self._encoding, errors="replace"))
         except json.JSONDecodeError as exc:
-            raise ParseError(f"{ref.uri}: not valid JSON: {exc}") from exc
+            raise ParseError(
+                f"{ref.uri}: not valid JSON: {exc}", log_reason="not valid JSON"
+            ) from exc
 
         elements = document if isinstance(document, list) else [document]
         for index, element in enumerate(elements, start=1):
@@ -333,15 +342,21 @@ def _classify_s3_error(exc: ClientError, ref: S3ObjectRef) -> Exception:
     status = int(exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0))
 
     if code in {"NoSuchKey", "NoSuchVersion", "404"} or status == 404:
-        return PermanentError(f"{ref.uri}: object does not exist (deleted after the event?)")
+        return PermanentError(
+            f"{ref.uri}: object does not exist (deleted after the event?)",
+            log_reason="S3 object or version does not exist",
+        )
     if code in {"AccessDenied", "403"} or status == 403:
         return PermanentError(
             f"{ref.uri}: access denied. The function role needs s3:GetObject on this "
-            f"prefix, and kms:Decrypt if the bucket uses SSE-KMS."
+            f"prefix, and kms:Decrypt if the bucket uses SSE-KMS.",
+            log_reason="S3 access denied; check the function's S3 and KMS permissions",
         )
     if (
         code in {"SlowDown", "RequestTimeout", "ServiceUnavailable", "InternalError"}
         or status >= 500
     ):
-        return RetryableError(f"{ref.uri}: S3 transient failure ({code or status})")
-    return PermanentError(f"{ref.uri}: S3 error {code or status}")
+        return RetryableError(
+            f"{ref.uri}: S3 transient failure ({code or status})", log_reason="S3 transient failure"
+        )
+    return PermanentError(f"{ref.uri}: S3 error {code or status}", log_reason="S3 request rejected")

@@ -278,24 +278,24 @@ under the configured prefix. Forwarding can take an hour. Then run
   it is missing, reapply Terraform or restore the trigger in your own bucket configuration if
   Terraform does not manage it.
 
-**`401` in the function logs.**
+**`401` or `403` in the function logs.** Check that the Cloud Access Policy token is valid for the
+configured tenant ID and has the `logs:write` scope. The function does not log Loki response
+bodies because they can contain submitted data.
 
-| Body | Cause |
-| --- | --- |
-| `invalid authentication credentials` | Wrong tenant id for that token, or a Grafana service-account token instead of a Cloud Access Policy token |
-| `invalid scope requested` | Live token, but its policy lacks `logs:write` |
-| `invalid token` | Revoked or malformed |
-
-**`400` with `entry too far behind`.** AEM's own timestamps are older than your tenant's
-`reject_old_samples_max_age`, which is a week on Grafana Cloud by default. Set
-`MAX_TIMESTAMP_AGE_SECONDS` so old lines are stamped at ingestion instead of failing the batch they
-travelled in.
+**`400` while replaying historical logs.** Check whether AEM's timestamps are older than your
+tenant's `reject_old_samples_max_age`. Set `MAX_TIMESTAMP_AGE_SECONDS` to stamp older lines at
+ingestion.
 
 **Latency panels are empty.** They read `duration_ms`, which only exists on the request log's
 response lines. Check `aemrequest` is being forwarded and that `CORRELATE_REQUESTS` is on.
 
 **The function times out.** One object is a whole hour or day of logs. Raise `timeout_seconds`
 towards the 900 s Lambda maximum, and `memory_mb` with it, since memory buys CPU.
+
+**Something is in the dead-letter queue.** Check the `object failed` log for each object in the
+notification. See the
+[redrive runbook](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/adobe-aem/README.md#troubleshooting)
+before moving messages back to the source queue.
 
 ## Limitations
 
