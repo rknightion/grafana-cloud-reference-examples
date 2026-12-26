@@ -658,6 +658,45 @@ class TestQuickStartContract:
         assert bundle <= site, f"site configuration is missing {sorted(bundle - site)}"
 
 
+class TestDashboardQuickStarts:
+    def test_aem_api_import_posts_both_bundled_dashboards(self, tmp_path: Path) -> None:
+        example = REPO_ROOT / "examples" / "adobe-aem"
+        readme = (example / "README.md").read_text(encoding="utf-8")
+        import_section = readme.split("### Import the dashboards", 1)[1].split("\n## ", 1)[0]
+        shell = import_section.split("```bash\n", 1)[1].split("```", 1)[0]
+        # Exercise the published shell command with the network boundary replaced.
+        result = subprocess.run(
+            ["bash", "-ec", 'curl() { printf "%s\\n" "$@"; }\n' + shell],
+            cwd=tmp_path,
+            env={"GRAFANA_SA_TOKEN": "test-token"},
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        posted = {
+            line.removeprefix("@") for line in result.stdout.splitlines() if line.startswith("@")
+        }
+        bundled = {
+            path.relative_to(example).as_posix() for path in (example / "dashboards").glob("*.json")
+        }
+        assert posted == bundled, "the API import command must send both bundled dashboards"
+
+    def test_docdb_unattributed_stat_uses_an_instant_query(self) -> None:
+        dashboard = (
+            REPO_ROOT
+            / "examples"
+            / "docdb-connection-attribution"
+            / "dashboards"
+            / "connections-by-user.json"
+        )
+        panels = json.loads(dashboard.read_text(encoding="utf-8"))["panels"]
+        targets = next(panel for panel in panels if panel["title"] == "Unattributed")["targets"]
+        assert all(target.get("instant") is True for target in targets), (
+            "the Unattributed stat must query a single point in time"
+        )
+
+
 class TestRootReadmeTable:
     def test_the_real_table_agrees_with_every_manifest(self) -> None:
         """It said adobe-aem was `planned` long after it was not."""
