@@ -16,6 +16,26 @@ Four of the seven parsers are tested against real AEM output; three are built
 from Adobe's published format documentation and are unverified against
 production. See [The seven log types](#the-seven-log-types).
 
+## Verify the release archives
+
+Before extracting or deploying a downloaded zip, use an authenticated GitHub
+CLI (`gh`) to check that its contents match what the release workflow attested.
+Replace `X.Y.Z` with the version in the downloaded filenames. Run the command
+for each archive you downloaded.
+
+```sh
+version='X.Y.Z'
+repo='rknightion/grafana-cloud-reference-examples'
+signer="$repo/.github/workflows/release.yml"
+gh attestation verify "adobe-aem-$version.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+gh attestation verify "adobe-aem-$version-lambda.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+```
+
+Older releases may not have attestations. If verification fails, do not deploy
+that archive.
+
 ## What is in this download
 
 ```

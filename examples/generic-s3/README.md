@@ -9,6 +9,26 @@ gzipped export runs in a 512 MB function.
 Read it, deploy it, adapt it. It is Apache-2.0 licensed and you are expected to
 change it. Nothing here is covered by a Grafana support agreement.
 
+## Verify the release archives
+
+Before extracting or deploying a downloaded zip, use an authenticated GitHub
+CLI (`gh`) to check that its contents match what the release workflow attested.
+Replace `X.Y.Z` with the version in the downloaded filenames. Run the command
+for each archive you downloaded.
+
+```sh
+version='X.Y.Z'
+repo='rknightion/grafana-cloud-reference-examples'
+signer="$repo/.github/workflows/release.yml"
+gh attestation verify "generic-s3-$version.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+gh attestation verify "generic-s3-$version-lambda.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+```
+
+Older releases may not have attestations. If verification fails, do not deploy
+that archive.
+
 ## What is in this download
 
 ```

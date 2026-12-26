@@ -213,6 +213,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # upload release assets
+      id-token: write # sign build provenance
+      attestations: write # publish build provenance
     strategy:
       # Never cancel siblings: a failure on one component must not leave another
       # component's release without its asset.
@@ -258,10 +260,10 @@ jobs:
           EXAMPLE: ${{ steps.scope.outputs.example }}
         run: just package "${EXAMPLE}"
 
-      - name: Attach it to the release
+      - name: Find both release archives
         if: steps.scope.outputs.example != ''
+        id: archives
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ matrix.tag }}
           EXAMPLE: ${{ steps.scope.outputs.example }}
           VERSION: ${{ steps.scope.outputs.version }}
@@ -276,5 +278,24 @@ jobs:
             echo "::error::${TAG}: expected ${bundle} and ${lambda}; built: $(ls dist)"
             exit 1
           fi
-          echo "attaching ${bundle} to ${TAG}"
-          gh release upload "${TAG}" "${bundle}" "${lambda}" --clobber
+          printf 'bundle=%s\nlambda=%s\n' "${bundle}" "${lambda}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest both release archives
+        if: steps.scope.outputs.example != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.archives.outputs.bundle }}
+            ${{ steps.archives.outputs.lambda }}
+
+      - name: Attach archives to the release
+        if: steps.scope.outputs.example != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ matrix.tag }}
+          BUNDLE: ${{ steps.archives.outputs.bundle }}
+          LAMBDA_ZIP: ${{ steps.archives.outputs.lambda }}
+        run: |
+          set -euo pipefail
+          echo "attaching ${BUNDLE} and ${LAMBDA_ZIP} to ${TAG}"
+          gh release upload "${TAG}" "${BUNDLE}" "${LAMBDA_ZIP}" --clobber
