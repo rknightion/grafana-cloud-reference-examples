@@ -250,3 +250,59 @@ def test_ingest_skips_page_read_when_already_at_audit_reserve(ddb: FakeDynamoDB)
     assert result.events == 0
     assert not logs.calls, "audit started reading a page with no budget above reserve"
     assert store.load_checkpoint() == Checkpoint()
+
+
+def test_first_page_timeout_preserves_initial_window_for_retry(ddb: FakeDynamoDB) -> None:
+    started, release, finished = Event(), Event(), Event()
+
+    class StallingLogs(FakeLogs):
+        def filter_log_events(self, **kw: Any) -> dict[str, Any]:
+            started.set()
+            try:
+                release.wait(timeout=2)
+                return super().filter_log_events(**kw)
+            finally:
+                finished.set()
+
+    store = _store(ddb)
+    expected_start = NOW - 60 * 60_000
+    try:
+        first = ingest(
+            StallingLogs([[]]),
+            store,
+            "g",
+            backfill_minutes=60,
+            time_left_ms=lambda: 20_050,
+            reserve_ms=20_000,
+            now_ms=lambda: NOW,
+        )
+        assert not first.complete
+        assert first.events == 0
+        assert started.is_set()
+        assert not finished.is_set()
+        assert store.load_checkpoint() == Checkpoint(
+            resume_start_ms=expected_start,
+            resume_end_ms=NOW,
+            resume_token=None,
+        )
+    finally:
+        release.set()
+        if started.is_set():
+            assert finished.wait(timeout=3)
+
+    retry_logs = FakeLogs([[auth_event("i1", "192.0.2.10:5000", "u0", expected_start + 1)]])
+    second = ingest(
+        retry_logs,
+        store,
+        "g",
+        backfill_minutes=60,
+        time_left_ms=lambda: 60_000,
+        reserve_ms=20_000,
+        now_ms=lambda: NOW + 60_000,
+    )
+    assert second.complete
+    assert retry_logs.calls[0]["startTime"] == expected_start
+    assert retry_logs.calls[0]["endTime"] == NOW
+    assert "nextToken" not in retry_logs.calls[0]
+    assert store.lookup([("i1", "192.0.2.10:5000")]) == {("i1", "192.0.2.10:5000"): "u0"}
+    assert store.load_checkpoint() == Checkpoint(next_start_ms=NOW - OVERLAP_MS)

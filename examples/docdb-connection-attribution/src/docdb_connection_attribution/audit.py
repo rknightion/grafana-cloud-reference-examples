@@ -141,7 +141,7 @@ def ingest(
     if complete:
         store.save_checkpoint(Checkpoint(next_start_ms=max(start, end - OVERLAP_MS)))
     else:
-        if saw_page:
+        if saw_page or logs_timed_out:
             resume = Checkpoint(
                 next_start_ms=checkpoint.next_start_ms,
                 resume_start_ms=start,
