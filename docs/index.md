@@ -61,6 +61,25 @@ configuration, what it costs, troubleshooting, limitations.
 You supply a Grafana Cloud tenant id and a Cloud Access Policy token scoped to what the example
 writes. See [Grafana Cloud credentials](grafana-cloud-credentials.md).
 
+### Verify release archives
+
+Before extracting or deploying an archive, verify its build attestation with an authenticated
+GitHub CLI (`gh`). Set the example name and version to match the downloaded filenames, and run
+the command for each archive you downloaded.
+
+```sh
+example='generic-s3'
+version='X.Y.Z'
+repo='rknightion/grafana-cloud-reference-examples'
+signer="$repo/.github/workflows/release.yml"
+gh attestation verify "$example-$version.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+gh attestation verify "$example-$version-lambda.zip" \
+  --repo "$repo" --signer-workflow "$signer"
+```
+
+Older releases may not have attestations. If verification fails, do not deploy the archive.
+
 ## Working on this repository
 
 The Python workspace requires Python 3.15 and `uv` 0.13.6 or later.

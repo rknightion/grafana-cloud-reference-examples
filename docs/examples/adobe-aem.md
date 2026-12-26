@@ -25,6 +25,8 @@ published format documentation and are unverified against production. See
 
 ## What is in the release download
 
+[Verify the release archives](../index.md#verify-release-archives) before extracting or deploying them.
+
 ```
 README.md              this file
 lambda.zip              the function code, ready to deploy
