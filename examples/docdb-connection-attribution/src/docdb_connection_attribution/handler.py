@@ -92,8 +92,20 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
         time_left_ms=context.get_remaining_time_in_millis,
     )
 
-    deadline = monotonic() + (context.get_remaining_time_in_millis() - _EXPORT_RESERVE_MS) / 1_000
-    snapshots, failures = poll_instances(RDS, CONFIG.cluster_id, LISTER, deadline=deadline)
+    remaining_ms = context.get_remaining_time_in_millis()
+    if remaining_ms <= 0:
+        raise TimeoutError("audit finished with no time left to export")
+    poll_failure: TimeoutError | None = None
+    try:
+        if remaining_ms <= _EXPORT_RESERVE_MS:
+            raise TimeoutError("audit finished with no time left to poll DocumentDB members")
+        deadline = monotonic() + (remaining_ms - _EXPORT_RESERVE_MS) / 1_000
+        snapshots, failures = poll_instances(RDS, CONFIG.cluster_id, LISTER, deadline=deadline)
+    except TimeoutError as exc:
+        # Audit progress is already saved. Spend the remaining budget exporting its metric,
+        # without reporting an empty connection snapshot as a successful poll.
+        snapshots, failures = {}, {}
+        poll_failure = exc
     failed = list(failures)
     for instance, cause in failures.items():
         _LOG.error("could not list connections", instance=instance, cause=cause)
@@ -160,6 +172,9 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
             "no Grafana Cloud tenant id: put tenant_id in the credentials secret "
             "or set GRAFANA_CLOUD_TENANT_ID"
         )
+    export_budget = min(_EXPORT_TIMEOUT_S, context.get_remaining_time_in_millis() / 1_000)
+    if export_budget <= 0:
+        raise TimeoutError("no time left to export DocumentDB metrics")
     export_snapshot(
         url=CONFIG.otlp_metrics_url,
         tenant_id=tenant,
@@ -168,8 +183,15 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
         counts=counts,
         roles=roles,
         audit_events=ingested.events,
-        timeout_s=_EXPORT_TIMEOUT_S,
+        timeout_s=export_budget,
     )
+    if poll_failure is not None:
+        _LOG.warning(
+            "exported audit metrics without a connection snapshot",
+            audit_events=ingested.events,
+            audit_complete=ingested.complete,
+        )
+        raise poll_failure
 
     summary = {
         "connections": sum(counts.values()),
