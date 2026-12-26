@@ -29,13 +29,13 @@ def client_error(code: str) -> ClientError:
 class FakeSecretsManager:
     def __init__(self, value: str | None = None, raises: Exception | None = None) -> None:
         self.value = value
-        self._raises = raises
+        self.raises = raises
         self.call_count = 0
 
     def get_secret_value(self, **_: Any) -> dict[str, Any]:
         self.call_count += 1
-        if self._raises is not None:
-            raise self._raises
+        if self.raises is not None:
+            raise self.raises
         return {"SecretString": self.value}
 
 
@@ -139,6 +139,20 @@ class TestCredentialProvider:
         provider.invalidate()
         provider.token()
         assert client.call_count == 2
+
+    def test_forced_refresh_failure_clears_stale_cache(self) -> None:
+        client = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", client=client)
+        assert provider.token() == "glc_v1"
+
+        client.raises = client_error("ThrottlingException")
+        with pytest.raises(RetryableError):
+            provider.token(force=True)
+
+        client.raises = None
+        client.value = '{"token":"glc_v2"}'
+        assert provider.token() == "glc_v2"
+        assert client.call_count == 3
 
     def test_a_missing_secret_is_permanent(self) -> None:
         client = FakeSecretsManager(raises=client_error("ResourceNotFoundException"))
@@ -270,3 +284,24 @@ class TestLokiClientCredentialRotation:
 
         assert subject.push(batch) == 1
         assert secrets.call_count == 1
+
+    def test_auth_rejection_after_transient_error_still_forces_a_secret_refresh(
+        self, config: LokiConfig
+    ) -> None:
+        secrets = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", client=secrets)
+        opener = FakeOpener([204, http_error(503, retry_after="0"), http_error(401), 204])
+        subject = LokiClient(config, provider.token, opener=opener)
+        batch = [({"service_name": "x"}, [LogEntry(1, "a")])]
+
+        assert subject.push(batch) == 1
+        secrets.value = '{"token":"glc_v2"}'
+        assert subject.push(batch) == 1
+
+        assert secrets.call_count == 2
+        assert [r.headers["authorization"] for r in opener.recorded] == [
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v2"),
+        ]

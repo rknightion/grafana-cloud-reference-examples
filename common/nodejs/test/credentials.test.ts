@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 
 import { CredentialProvider, parseSecret, type SecretsSender } from '../src/aws/credentials.js';
 import type { LokiConfig } from '../src/config.js';
-import { ConfigError, PermanentError } from '../src/errors.js';
+import { ConfigError, PermanentError, RetryableError } from '../src/errors.js';
 import { entry, LokiClient, type FetchLike, type LokiRequestInit } from '../src/loki.js';
 
 interface FakeSecretsManager {
   value: string;
+  error: Error | undefined;
   callCount: number;
   client: SecretsSender;
 }
@@ -15,10 +16,14 @@ interface FakeSecretsManager {
 function fakeSecretsManager(secretString: string): FakeSecretsManager {
   const state: FakeSecretsManager = {
     value: secretString,
+    error: undefined,
     callCount: 0,
     client: {
       send() {
         state.callCount += 1;
+        if (state.error !== undefined) {
+          return Promise.reject(state.error);
+        }
         return Promise.resolve({
           SecretString: state.value,
           $metadata: {},
@@ -141,6 +146,22 @@ describe('CredentialProvider', () => {
     await expect(provider.resolve()).resolves.toEqual({ token: 'glc_example_token' });
     await expect(provider.token()).resolves.toBe('glc_example_token');
   });
+
+  it('clears the stale cache when a forced refresh fails', async () => {
+    const secrets = fakeSecretsManager('{"token":"glc_v1"}');
+    const provider = new CredentialProvider('secret', { client: secrets.client });
+    await expect(provider.token()).resolves.toBe('glc_v1');
+
+    const throttle = new Error('throttled');
+    throttle.name = 'ThrottlingException';
+    secrets.error = throttle;
+    await expect(provider.token({ force: true })).rejects.toThrow(RetryableError);
+
+    secrets.error = undefined;
+    secrets.value = '{"token":"glc_v2"}';
+    await expect(provider.token()).resolves.toBe('glc_v2');
+    expect(secrets.callCount).toBe(3);
+  });
 });
 
 function authCheckingFetch(
@@ -244,5 +265,30 @@ describe('LokiClient credential rotation', () => {
 
     await expect(client.push(batch)).resolves.toBe(1);
     expect(secrets.callCount).toBe(1);
+  });
+
+  it('forces a secret refresh when a 401 follows a transient 503', async () => {
+    const secrets = fakeSecretsManager('{"token":"glc_v1"}');
+    const provider = new CredentialProvider('secret', { client: secrets.client });
+    const { fetchImpl, recorded } = scriptedFetch([
+      204,
+      { status: 503, headers: { 'retry-after': '0' }, body: 'down' },
+      401,
+      204,
+    ]);
+    const cfg = lokiConfig();
+    const client = new LokiClient(cfg, provider.token, fetchImpl);
+
+    await expect(client.push(batch)).resolves.toBe(1);
+    secrets.value = '{"token":"glc_v2"}';
+    await expect(client.push(batch)).resolves.toBe(1);
+
+    expect(secrets.callCount).toBe(2);
+    expect(recorded.map((req) => req.headers['authorization'])).toEqual([
+      basicAuth(cfg.tenantId, 'glc_v1'),
+      basicAuth(cfg.tenantId, 'glc_v1'),
+      basicAuth(cfg.tenantId, 'glc_v1'),
+      basicAuth(cfg.tenantId, 'glc_v2'),
+    ]);
   });
 });

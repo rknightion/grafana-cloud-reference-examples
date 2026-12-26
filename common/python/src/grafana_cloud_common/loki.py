@@ -14,6 +14,7 @@ says when to reach for protobuf instead.
 from __future__ import annotations
 
 import gzip
+import inspect
 import json
 import random
 import re
@@ -23,7 +24,7 @@ import urllib.request
 from base64 import b64encode
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from .config import LokiConfig
 from .errors import PermanentError, RetryableError
@@ -159,36 +160,62 @@ def _stream_key(labels: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(labels.items()))
 
 
+class RefreshableTokenProvider(Protocol):
+    """A token provider that can bypass its own cache on an auth retry."""
+
+    def __call__(self, *, force: bool = False) -> str: ...
+
+
+type TokenProvider = Callable[[], str] | RefreshableTokenProvider
+
+
+def _accepts_force(provider: TokenProvider) -> bool:
+    """Return whether ``provider`` accepts a ``force`` keyword argument."""
+    try:
+        params = inspect.signature(provider).parameters
+    except TypeError, ValueError:
+        return False
+    force = params.get("force")
+    if force is not None and force.kind in (
+        inspect.Parameter.KEYWORD_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    ):
+        return True
+    return any(param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values())
+
+
 class LokiClient:
     """Pushes batches to one Loki tenant, with retry and backoff.
 
     The token is fetched through a callable rather than passed in, so the
-    credential is resolved lazily on first push and can be re-resolved after a
-    401 without rebuilding the client. That matters when a Cloud Access Policy
-    token is rotated under a long-lived warm Lambda.
+    credential is resolved lazily on each push and can be forced to refresh
+    after a 401 or 403 without rebuilding the client. That matters when a Cloud
+    Access Policy token is rotated under a long-lived warm Lambda.
     """
 
-    __slots__ = ("_auth_header", "_config", "_opener", "_token_provider")
+    __slots__ = ("_config", "_opener", "_supports_force", "_token_provider")
 
     def __init__(
         self,
         config: LokiConfig,
-        token_provider: Callable[[], str],
+        token_provider: TokenProvider,
         *,
         opener: Opener | None = None,
     ) -> None:
         self._config = config
         self._token_provider = token_provider
-        self._auth_header: str | None = None
+        self._supports_force = _accepts_force(token_provider)
         # Injectable so tests exercise the real request-building and retry paths
         # without a network or a mocking library.
         self._opener = opener or urllib.request.build_opener()
 
-    def _authorization(self, *, refresh: bool = False) -> str:
-        if self._auth_header is None or refresh:
-            raw = f"{self._config.tenant_id}:{self._token_provider()}".encode()
-            self._auth_header = f"Basic {b64encode(raw).decode()}"
-        return self._auth_header
+    def _authorization(self, *, force: bool = False) -> str:
+        if force and self._supports_force:
+            token = cast(RefreshableTokenProvider, self._token_provider)(force=True)
+        else:
+            token = self._token_provider()
+        raw = f"{self._config.tenant_id}:{token}".encode()
+        return f"Basic {b64encode(raw).decode()}"
 
     def build_payload(self, streams: StreamBatch) -> bytes:
         """Serialise streams into a Loki push body.
@@ -247,8 +274,14 @@ class LokiClient:
             headers["Content-Encoding"] = "gzip"
 
         last_error: Exception | None = None
+        auth_header: str | None = None
+        auth_refreshed = False
+        force_refresh = False
         for attempt in range(1, self._config.max_retries + 1):
-            headers["Authorization"] = self._authorization(refresh=attempt > 1)
+            if auth_header is None or force_refresh:
+                auth_header = self._authorization(force=force_refresh)
+                force_refresh = False
+            headers["Authorization"] = auth_header
             request = urllib.request.Request(  # noqa: S310 - scheme is validated https in config
                 self._config.push_url, data=sent, headers=headers, method="POST"
             )
@@ -270,7 +303,13 @@ class LokiClient:
                 reason = f"unexpected Loki HTTP {status}"
                 last_error = RetryableError(reason, log_reason=reason)
             except urllib.error.HTTPError as exc:
-                last_error = self._classify_http_error(exc, attempt=attempt)
+                last_error, should_refresh = self._classify_http_error(
+                    exc, attempt=attempt, auth_refreshed=auth_refreshed
+                )
+                if should_refresh:
+                    auth_refreshed = True
+                    force_refresh = True
+                    auth_header = None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = RetryableError(
                     f"Loki transport error: {exc}", log_reason="Loki transport error"
@@ -290,8 +329,12 @@ class LokiClient:
         )
 
     def _classify_http_error(
-        self, exc: urllib.error.HTTPError, *, attempt: int
-    ) -> RetryableError | PermanentError:
+        self,
+        exc: urllib.error.HTTPError,
+        *,
+        attempt: int,
+        auth_refreshed: bool,
+    ) -> tuple[RetryableError | PermanentError, bool]:
         status = exc.code
         reason = f"Loki HTTP {status}"
         # Loki may echo submitted data. Close the response without reading its body.
@@ -305,18 +348,20 @@ class LokiClient:
                 attempt=attempt,
                 retry_after_seconds=retry_after,
             )
-            return RetryableError(reason, retry_after_seconds=retry_after, log_reason=reason)
+            return (
+                RetryableError(reason, retry_after_seconds=retry_after, log_reason=reason),
+                False,
+            )
 
         if status in (401, 403):
             # Retry once with a freshly fetched token, in case of rotation, then
             # give up: a wrong scope on the access policy never recovers.
-            if attempt == 1:
+            if not auth_refreshed:
                 _LOG.warning("loki push unauthorised, refreshing credential", status=status)
-                self._auth_header = None
-                return RetryableError(reason, log_reason=reason)
+                return RetryableError(reason, log_reason=reason), True
             reason += ": check the tenant ID, token and logs:write scope"
 
-        return PermanentError(reason, status=status, log_reason=reason)
+        return PermanentError(reason, status=status, log_reason=reason), False
 
     def _backoff_seconds(self, attempt: int, error: Exception | None) -> float:
         """Exponential backoff with full jitter, capped, honouring Retry-After.
