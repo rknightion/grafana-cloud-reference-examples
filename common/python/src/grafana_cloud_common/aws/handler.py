@@ -152,6 +152,13 @@ def parse_event(event: dict[str, Any]) -> list[SourceMessage]:
 
     records = event.get("Records")
     if not isinstance(records, list):
+        if (
+            "Records" not in event
+            and event.get("Service") == _S3_TEST_EVENT_SERVICE
+            and event.get("Event") == "s3:TestEvent"
+        ):
+            _LOG.info("ignoring s3 test event")
+            return []
         raise PermanentError(
             f"unrecognised event shape; keys were {sorted(event)}. Expected an S3 "
             f"notification, an SQS batch, or an EventBridge S3 event."
