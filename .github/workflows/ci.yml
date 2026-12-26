@@ -29,6 +29,13 @@ jobs:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+
   # `just check` is the whole local gate, and this job is what makes it enforced
   # rather than aspirational. Not using the shared just-check reusable: that
   # replaces a whole job and cannot install a language toolchain, and this gate
@@ -171,7 +178,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [actionlint, gate, package, privacy-sweep, zizmor]
+    needs: [actionlint, dependency-review, gate, package, privacy-sweep, zizmor]
     # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
     permissions:
       contents: read
@@ -189,11 +196,12 @@ jobs:
       - name: Fail if a pull request check did not run
         if: ${{ github.event_name == 'pull_request' }}
         env:
+          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
           PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
           ZIZMOR: ${{ needs.zizmor.result }}
         run: |
-          if [[ "$PRIVACY_SWEEP" != "success" || "$ZIZMOR" != "success" ]]; then
-            echo "privacy-sweep: ${PRIVACY_SWEEP}, zizmor: ${ZIZMOR}; all must pass on a pull request"
+          if [[ "$DEPENDENCY_REVIEW" != "success" || "$PRIVACY_SWEEP" != "success" || "$ZIZMOR" != "success" ]]; then
+            echo "dependency-review: ${DEPENDENCY_REVIEW}, privacy-sweep: ${PRIVACY_SWEEP}, zizmor: ${ZIZMOR}; all must pass on a pull request"
             exit 1
           fi
       # The Backlog.md board is retired: issues are the queue. A pull request may delete files under
