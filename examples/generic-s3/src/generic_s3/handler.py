@@ -206,10 +206,9 @@ def ship_object(ref: S3ObjectRef) -> int:
 def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, Any]:
     """Entry point. Configure the function's handler as ``generic_s3.handler.lambda_handler``.
 
-    Always returns the SQS partial-batch-failure response. It is ignored for a
-    direct S3 invocation, and for an SQS source it is the difference between
-    redelivering one bad message and redelivering the whole batch - which would
-    duplicate every line already shipped.
+    For an SQS batch, returns only failed message IDs so Lambda can retry them
+    without redelivering successful messages. For a direct invocation, raises on
+    failure because Lambda ignores the response body for retry decisions.
     """
     sample_debug()
     log = _LOG.bind(aws_request_id=getattr(context, "aws_request_id", "local"))
