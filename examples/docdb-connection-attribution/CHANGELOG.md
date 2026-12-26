@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.4.1...docdb-connection-attribution-v0.4.2) (2026-12-26)
+
+
+### Bug fixes
+
+* preserve attribution progress and bound database polling ([#286](https://github.com/rknightion/grafana-cloud-reference-examples/issues/286)) ([1ab1dc9](https://github.com/rknightion/grafana-cloud-reference-examples/commit/1ab1dc9254d09438b3d231c54b08d7f29bc3941a))
+
 ## [0.4.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.4.0...docdb-connection-attribution-v0.4.1) (2026-12-26)
 
 
