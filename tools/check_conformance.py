@@ -380,16 +380,18 @@ def check_root_readme(report: Report) -> None:
 def check_runtime_agreement(
     example_dir: Path, manifest: dict[str, Any], conformance: dict[str, Any], report: Report
 ) -> None:
-    """The runtime must be identical in the manifest, the Terraform and the CFN.
+    """The runtime and architecture must match across manifest, Terraform and CFN.
 
     This is the whole point of pinning the runtime in one place. A bump applied
     to the manifest but not the Terraform deploys the old runtime and nothing
     complains.
     """
     where = f"examples/{example_dir.name}"
-    declared = (manifest.get("runtime") or {}).get("identifier")
+    runtime = manifest.get("runtime") or {}
+    declared = runtime.get("identifier")
     if declared is None:
         return
+    declared_arch = runtime.get("architecture")
 
     ga = conformance["runtimes"]["ga"]
     preview = conformance["runtimes"]["preview"]
@@ -427,10 +429,20 @@ def check_runtime_agreement(
                 f"example.yaml says {declared!r}",
             )
 
+        if declared_arch is not None:
+            tf_arch = terraform_variable_default(tf_dir, "architecture")
+            if tf_arch is not None and tf_arch != declared_arch:
+                report.fail(
+                    where,
+                    f'terraform variable "architecture" defaults to {tf_arch!r} but '
+                    f"example.yaml says {declared_arch!r}",
+                )
+
     cfn_path = example_dir / ((manifest.get("iac") or {}).get("cloudformation") or "")
     if cfn_path.is_file():
         template = load_yaml(cfn_path, cfn=True)
-        parameter = (template.get("Parameters") or {}).get("LambdaRuntime") or {}
+        parameters = template.get("Parameters") or {}
+        parameter = parameters.get("LambdaRuntime") or {}
         cfn_default = parameter.get("Default")
         if cfn_default != declared:
             report.fail(
@@ -438,6 +450,32 @@ def check_runtime_agreement(
                 f"CloudFormation parameter LambdaRuntime defaults to {cfn_default!r} "
                 f"but example.yaml says {declared!r}",
             )
+
+        if declared_arch is not None:
+            arch_param = parameters.get("Architecture")
+            if isinstance(arch_param, dict):
+                cfn_arch = arch_param.get("Default")
+                if cfn_arch != declared_arch:
+                    report.fail(
+                        where,
+                        f"CloudFormation parameter Architecture defaults to {cfn_arch!r} "
+                        f"but example.yaml says {declared_arch!r}",
+                    )
+            else:
+                for fn_name, fn_body in resources_of_type(
+                    template, "AWS::Lambda::Function"
+                ).items():
+                    arches = (fn_body.get("Properties") or {}).get("Architectures")
+                    if (
+                        isinstance(arches, list)
+                        and all(isinstance(item, str) for item in arches)
+                        and arches != [declared_arch]
+                    ):
+                        report.fail(
+                            where,
+                            f"CloudFormation function {fn_name} Architectures is {arches!r} "
+                            f"but example.yaml says {declared_arch!r}",
+                        )
 
 
 # --- CloudFormation conformance ------------------------------------------------

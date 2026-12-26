@@ -223,13 +223,17 @@ variable "allow_preview_runtime" {
 }
 
 variable "architecture" {
-  description = "arm64 or x86_64."
+  description = <<-EOT
+    Lambda CPU architecture. Must match `runtime.architecture` in
+    example.yaml; `just lint` fails if the two disagree.
+  EOT
   type        = string
   default     = "arm64"
 
   validation {
-    condition     = contains(["arm64", "x86_64"], var.architecture)
-    error_message = "architecture must be arm64 or x86_64."
+    # The package is built for arm64, and its compiled wheels load on no other.
+    condition     = contains(["arm64"], var.architecture)
+    error_message = "architecture must be arm64 (the bundled wheels are compiled for arm64)."
   }
 }
 
