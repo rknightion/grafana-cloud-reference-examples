@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.3.0...generic-s3-v0.3.1) (2026-12-26)
+
+
+### Bug fixes
+
+* align onboarding guides, starter inputs and dashboard imports ([#274](https://github.com/rknightion/grafana-cloud-reference-examples/issues/274)) ([2a20352](https://github.com/rknightion/grafana-cloud-reference-examples/commit/2a2035233b73dc99332ae4a85524895be0bc0794))
+
 ## [0.3.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.2.0...generic-s3-v0.3.0) (2026-12-09)
 
 
