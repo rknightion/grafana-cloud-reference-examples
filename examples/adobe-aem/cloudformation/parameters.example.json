@@ -13,7 +13,7 @@
   { "ParameterKey": "GrafanaCloudLokiTenantId", "ParameterValue": "123456" },
   { "ParameterKey": "CredentialsSecretId", "ParameterValue": "grafana-cloud/loki" },
 
-  { "ParameterKey": "ServiceName", "ParameterValue": "acme-aem" },
+  { "ParameterKey": "ServiceName", "ParameterValue": "adobe-aem" },
 
   { "ParameterKey": "LambdaCodeS3Bucket", "ParameterValue": "my-deployment-artifacts" },
   { "ParameterKey": "LambdaCodeS3Key", "ParameterValue": "adobe-aem/lambda.zip" },

@@ -2,7 +2,7 @@
 
 Run through `just lint`, never directly - that is the only supported entry point.
 
-Three jobs:
+Four jobs:
 
 1. Each `examples/*/example.yaml` validates against `common/schemas/example.schema.json`,
    and a non-planned example has the full required file set.
@@ -515,6 +515,24 @@ def check_template(
     _check_dead_letter_queue(where, template, present_types, report)
     _check_iam_wildcards(where, template, report)
     _check_environment_secrets(where, template, conformance, report)
+    if "EventBridgePrerequisite" in outputs and path.is_relative_to(EXAMPLES_DIR):
+        _check_eventbridge_prerequisite_guides(path.parent.parent, report)
+
+
+def _check_eventbridge_prerequisite_guides(example_dir: Path, report: Report) -> None:
+    """Tell users to enable bucket delivery before they try to verify the stack."""
+    for guide in (
+        example_dir / "README.md",
+        REPO_ROOT / "docs" / "examples" / f"{example_dir.name}.md",
+    ):
+        text = guide.read_text(encoding="utf-8") if guide.is_file() else ""
+        before = re.split(r"^## Check it worked[ \t]*$", text, maxsplit=1, flags=re.MULTILINE)
+        if len(before) != 2 or not re.search(r"\bEventBridgePrerequisite\b", before[0]):
+            report.fail(
+                str(guide.relative_to(REPO_ROOT)),
+                "must document the CloudFormation output EventBridgePrerequisite "
+                "before 'Check it worked'",
+            )
 
 
 def _check_secret_defaults(

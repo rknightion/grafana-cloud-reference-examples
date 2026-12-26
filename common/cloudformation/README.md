@@ -29,7 +29,7 @@ for style.
 
 **It cannot upload function code from your machine.** `AWS::Lambda::Function`
 takes an S3 bucket and key, so the zip must be in S3 first. The Terraform path
-uploads it for you; that is the only real difference between the two paths.
+uploads it for you. The paths also differ in how they subscribe to S3 events.
 
 **It cannot add a notification configuration to a bucket it does not own.**
 `AWS::S3::Bucket`'s `NotificationConfiguration` only applies to a bucket the stack
@@ -37,12 +37,17 @@ creates, and these examples read from a bucket that already exists. The referenc
 template therefore offers two wirings:
 
 - `EventWiring: EventBridge` creates an `AWS::Events::Rule` routing the bucket's
-  `Object Created` events to the queue. Fully declarative, and safe on a shared
-  bucket. Needs the bucket's EventBridge notifications enabled once.
-- `EventWiring: Manual` creates nothing and outputs the exact
-  `aws s3api put-bucket-notification-configuration` command. Note that this call
-  replaces the bucket's **entire** notification configuration, so merge rather
-  than overwrite if the bucket already has one.
+  `Object Created` events to the queue. If the source bucket does not already
+  send events to EventBridge, follow the `EventBridgePrerequisite` stack output
+  before testing. `just lint` checks that both example guides name this output
+  before verification.
+- `EventWiring: Manual` does not create an EventBridge rule. Follow the
+  `ManualSubscriptionCommand` stack output to add a direct S3 notification to
+  the queue instead.
+
+Both output commands need `jq`. They merge with existing notifications because
+`aws s3api put-bucket-notification-configuration` replaces the bucket's entire
+notification configuration on every write.
 
 A Lambda-backed custom resource would automate the second case. It is not used:
 it adds a second function and role to every example, and it fails in ways that

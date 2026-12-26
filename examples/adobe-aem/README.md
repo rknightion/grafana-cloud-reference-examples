@@ -33,7 +33,8 @@ MANIFEST.json          version, runtime, and the sha256 of lambda.zip
 LICENSE
 ```
 
-Pick **one** of `terraform/` or `cloudformation/`. They deploy the same thing.
+Pick **one** of `terraform/` or `cloudformation/`. Both deploy the log shipper,
+but upload the function code and wire S3 events differently.
 
 ## What you need before you start
 
@@ -84,10 +85,11 @@ Pick **one** of `terraform/` or `cloudformation/`. They deploy the same thing.
 
 - A Lambda function (Python 3.15, arm64, 1024 MB, 600 s timeout) and its
   execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no
-  never-expire option: that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage
+  charges can grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret
   you created above
@@ -115,12 +117,15 @@ terraform apply
 ```
 
 There is no backend block, on purpose. Add your own `backend.tf`, or run with
-local state while you are trying it out.
+local state while you are trying it out. Terraform uploads `lambda.zip` and
+manages the direct S3 notification by default. If you manage other notifications
+on the same bucket, set `manage_bucket_notification = false` and add the trigger
+through your existing bucket configuration instead.
 
 ### CloudFormation
 
-CloudFormation cannot upload function code from your machine, so put `lambda.zip`
-in an S3 bucket first. That is the only real difference between the two paths.
+Upload `lambda.zip` to S3 before deploying. CloudFormation does not change the
+source bucket's notification configuration.
 
 ```bash
 aws s3 cp lambda.zip s3://my-artifacts/adobe-aem/lambda.zip
@@ -142,13 +147,20 @@ aws cloudformation deploy \
       LambdaCodeS3Key=adobe-aem/lambda.zip
 ```
 
-If the bucket already has a notification configuration you care about, set
-`manage_bucket_notification = false` (Terraform) or `EventWiring=Manual`
-(CloudFormation) and wire it yourself - the S3 API replaces the **whole**
-notification configuration on every write. The stack outputs a
-`ManualSubscriptionCommand` that merges rather than replaces. Worth checking
-here, because whatever set up the forwarding destination may already have put a
-notification on the bucket.
+After the stack deploys, open its **Outputs** and finish wiring the source
+bucket before checking the first object:
+
+- **`EventWiring=EventBridge` (default):** the stack creates the rule, but S3
+  sends it no events until EventBridge is enabled on the source bucket. If it
+  is not already enabled, run the `EventBridgePrerequisite` output command once
+  to enable it while keeping existing notifications. Allow a few minutes for
+  the setting to take effect before testing.
+- **`EventWiring=Manual`:** run the `ManualSubscriptionCommand` output once to
+  add a direct S3 notification to the queue. This mode does not use EventBridge.
+
+Both commands need `jq` and merge into the existing notification configuration.
+Do not replace it with a partial configuration: the S3 API replaces the whole
+configuration on every write.
 
 ### Import the dashboards
 
@@ -157,17 +169,20 @@ Do this after step 2 of the next section, so the variables have values to offer.
 Upload `dashboards/*.json` through *Dashboards → New → Import*, or:
 
 ```bash
-curl -X POST \
-  -H "Authorization: Bearer $GRAFANA_SA_TOKEN" \
-  -H 'Content-Type: application/json' \
-  "https://<your-stack>.grafana.net/apis/dashboard.grafana.app/v2/namespaces/stacks-<stack-id>/dashboards" \
-  --data-binary @dashboards/traffic-and-performance.json
+for dashboard in dashboards/traffic-and-performance.json dashboards/errors-and-operations.json; do
+  curl --fail-with-body -X POST \
+    -H "Authorization: Bearer $GRAFANA_SA_TOKEN" \
+    -H 'Content-Type: application/json' \
+    "https://<your-stack>.grafana.net/apis/dashboard.grafana.app/v2/namespaces/stacks-<stack-id>/dashboards" \
+    --data-binary "@$dashboard"
+done
 ```
 
-Then set the **Service**, **AEM environment** and **AEM tier** variables at the
-top. They are driven by label values, so an environment that did not set
-`aem_env_id` offers nothing for that variable - which is why it is worth setting
-even with a single environment.
+On each dashboard, select your **Loki data source**, then set **Service**,
+**AEM environment** and **AEM tier**. The dashboards require the `aem_env_id`
+label even for a single environment: the **All** filter still excludes logs
+without that label. Set `aem_env_id` in Terraform or `AemEnvId` in
+CloudFormation before shipping logs.
 
 ## Check it worked
 
@@ -175,9 +190,11 @@ Do these in order. Each one narrows the problem down.
 
 **1. Wait for AEM to forward, then watch the function run.** Forwarding is on a
 schedule, not instant, so allow up to an hour for the first object. To avoid
-waiting, copy an AEM log file into the bucket yourself.
+waiting, upload a recent AEM access log under the configured prefix. Substitute
+its filename for `author_aemaccess_2026-07-24.log` in both places below.
 
 ```bash
+aws s3 cp ./author_aemaccess_2026-07-24.log s3://acme-aem-logs/aem/author_aemaccess_2026-07-24.log
 aws logs tail /aws/lambda/grafana-cloud-adobe-aem --since 1h --follow
 ```
 
@@ -428,13 +445,19 @@ key and set the pattern. The function logs
 same format, so content alone cannot tell them apart. Only the object key can -
 make sure your `KEY_PATTERN` captures `log_type`.
 
-**Nothing arrives, and the function never runs.** Either AEM has not forwarded
-yet (it is on a schedule, allow an hour), or the bucket notification is not
-wired:
+**Nothing arrives, and the function never runs.** First check that AEM has
+written an object under the configured prefix. Forwarding can take an hour.
+Then run `aws s3api get-bucket-notification-configuration --bucket acme-aem-logs`
+and check your deployment mode:
 
-```bash
-aws s3api get-bucket-notification-configuration --bucket acme-aem-logs
-```
+- **CloudFormation EventBridge:** look for `EventBridgeConfiguration`. If it
+  is missing, follow `EventBridgePrerequisite`, then test with a new object.
+  If present, check that the stack's EventBridge rule is enabled.
+- **CloudFormation Manual:** look for the stack's queue in `QueueConfigurations`.
+  If it is missing, follow `ManualSubscriptionCommand` to add it.
+- **Terraform:** check for the queue notification (or Lambda notification if
+  `use_sqs = false`). If it is missing, reapply Terraform or restore the trigger
+  in your own bucket configuration if Terraform does not manage it.
 
 **`401` in the function logs.** Three causes, and the body says which:
 
@@ -458,9 +481,10 @@ with 10.
 request log's response lines. Check `aemrequest` is being forwarded and that
 `CORRELATE_REQUESTS` is on.
 
-**Dashboard variables offer no choices.** They are driven by label values, so a
-label this deployment never set has nothing to list. Set `AEM_ENV_ID` and
-re-deploy; data already in Loki keeps the labels it was written with.
+**The AEM environment list or panels are empty.** Check the Loki data source
+and the **Service** variable. If the logs have no `aem_env_id` label, set the
+Terraform `aem_env_id` or CloudFormation `AemEnvId` input and redeploy. Only
+newly shipped logs get the label; data already in Loki does not change.
 
 **The function times out.** One object is a whole hour or day of logs. Raise
 `timeout_seconds` towards the 900 s Lambda maximum, and `memory_mb` with it,

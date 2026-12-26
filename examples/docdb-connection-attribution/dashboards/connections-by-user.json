@@ -150,7 +150,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(last_over_time(docdb_connections_open{docdb_cluster=~\"$cluster\",docdb_user=\"<unattributed>\"}[2m])) or vector(0)"
+          "expr": "sum(last_over_time(docdb_connections_open{docdb_cluster=~\"$cluster\",docdb_user=\"<unattributed>\"}[2m])) or vector(0)",
+          "instant": true
         }
       ],
       "description": "Idle connections with no audit match: mostly drivers' unauthenticated monitoring connections, or connections opened before the audit lookback."

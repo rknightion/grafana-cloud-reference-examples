@@ -23,7 +23,8 @@ MANIFEST.json          version, runtime, and the sha256 of lambda.zip
 LICENSE
 ```
 
-Pick **one** of `terraform/` or `cloudformation/`. They deploy the same thing.
+Pick **one** of `terraform/` or `cloudformation/`. Both deploy the log shipper,
+but upload the function code and wire S3 events differently.
 
 ## What you need before you start
 
@@ -61,10 +62,11 @@ Pick **one** of `terraform/` or `cloudformation/`. They deploy the same thing.
 ## What this creates in your AWS account
 
 - A Lambda function (Python 3.15, arm64) and its execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no
-  never-expire option: that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage
+  charges can grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret
   you created above
@@ -89,12 +91,15 @@ terraform apply
 ```
 
 There is no backend block, on purpose. Add your own `backend.tf`, or run with
-local state while you are trying it out.
+local state while you are trying it out. Terraform uploads `lambda.zip` and
+manages the direct S3 notification by default. If you manage other notifications
+on the same bucket, set `manage_bucket_notification = false` and add the trigger
+through your existing bucket configuration instead.
 
 ### CloudFormation
 
-CloudFormation cannot upload function code from your machine, so put `lambda.zip`
-in an S3 bucket first. That is the only real difference between the two paths.
+Upload `lambda.zip` to S3 before deploying. CloudFormation does not change the
+source bucket's notification configuration.
 
 ```bash
 aws s3 cp lambda.zip s3://my-artifacts/generic-s3/lambda.zip
@@ -105,6 +110,8 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides \
       SourceBucketName=acme-logs \
+      SourcePrefix=app-logs/ \
+      SourceSuffix=.gz \
       GrafanaCloudLokiEndpoint=https://logs-prod-012.grafana.net \
       GrafanaCloudLokiTenantId=123456 \
       CredentialsSecretId=grafana-cloud/loki \
@@ -112,11 +119,20 @@ aws cloudformation deploy \
       LambdaCodeS3Key=generic-s3/lambda.zip
 ```
 
-If the bucket already has a notification configuration you care about, set
-`manage_bucket_notification = false` (Terraform) or `EventWiring=Manual`
-(CloudFormation) and wire it yourself - the S3 API replaces the **whole**
-notification configuration on every write. The CloudFormation stack outputs a
-`ManualSubscriptionCommand` that merges rather than replaces.
+After the stack deploys, open its **Outputs** and finish wiring the source
+bucket before uploading a probe:
+
+- **`EventWiring=EventBridge` (default):** the stack creates the rule, but S3
+  sends it no events until EventBridge is enabled on the source bucket. If it
+  is not already enabled, run the `EventBridgePrerequisite` output command once
+  to enable it while keeping existing notifications. Allow a few minutes for
+  the setting to take effect before testing.
+- **`EventWiring=Manual`:** run the `ManualSubscriptionCommand` output once to
+  add a direct S3 notification to the queue. This mode does not use EventBridge.
+
+Both commands need `jq` and merge into the existing notification configuration.
+Do not replace it with a partial configuration: the S3 API replaces the whole
+configuration on every write.
 
 ## Check it worked
 
@@ -125,8 +141,8 @@ Do these in order. Each one narrows the problem down.
 **1. Drop a file in and watch the function run.**
 
 ```bash
-printf 'hello from generic-s3\n' > /tmp/probe.log
-aws s3 cp /tmp/probe.log s3://acme-logs/app-logs/probe.log
+printf 'hello from generic-s3\n' | gzip -c > /tmp/probe.log.gz
+aws s3 cp /tmp/probe.log.gz s3://acme-logs/app-logs/probe.log.gz
 
 # Terraform prints the name; for CloudFormation it is the stack name.
 aws logs tail /aws/lambda/grafana-cloud-generic-s3 --since 5m --follow
@@ -135,7 +151,7 @@ aws logs tail /aws/lambda/grafana-cloud-generic-s3 --since 5m --follow
 A successful invocation logs one JSON line per object:
 
 ```json
-{"level":"INFO","message":"object shipped","uri":"s3://acme-logs/app-logs/probe.log","lines":1}
+{"level":"INFO","message":"object shipped","uri":"s3://acme-logs/app-logs/probe.log.gz","lines":1}
 ```
 
 **2. Query it back in Grafana.** In *Explore*, pick your Loki data source and run:
@@ -168,9 +184,11 @@ aws sqs get-queue-attributes --queue-url "$DLQ_URL" \
 
 ## Configuration
 
-Both IaC paths set these on the function. Every one has a matching Terraform
-variable and CloudFormation parameter, so prefer changing it there rather than
-editing the function by hand.
+These are environment variables read by the function. Prefer the dedicated IaC
+inputs where available. `MAX_TIMESTAMP_AGE_SECONDS`, `LOKI_COMPRESS` and
+`LOKI_MAX_RETRIES` have no dedicated input in either path. Set them through
+Terraform's `extra_environment_variables` map, or add them to the function's
+`Environment.Variables` in the CloudFormation template.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -238,16 +256,19 @@ ingestion time instead of failing the batch they travelled in.
 
 ## Troubleshooting
 
-**Nothing arrives in Loki, and the function never runs.** The bucket
-notification is not wired. Check it:
+**Nothing arrives in Loki, and the function never runs.** Check the bucket with
+`aws s3api get-bucket-notification-configuration --bucket acme-logs`, then check
+what your deployment mode requires:
 
-```bash
-aws s3api get-bucket-notification-configuration --bucket acme-logs
-```
-
-If it is empty, something else overwrote it - the S3 API replaces the whole
-configuration on every write. Re-apply, or use the `ManualSubscriptionCommand`
-output, which merges.
+- **CloudFormation EventBridge:** look for `EventBridgeConfiguration`. If it
+  is missing, follow `EventBridgePrerequisite`, wait, and upload a new object.
+  If present, check the stack's EventBridge rule is enabled and the key matches
+  the configured prefix.
+- **CloudFormation Manual:** look for the stack's queue in `QueueConfigurations`.
+  If it is missing, follow `ManualSubscriptionCommand` to add it.
+- **Terraform:** check for the queue notification (or Lambda notification if
+  `use_sqs = false`). If it is missing, reapply Terraform or restore the trigger
+  in your own bucket configuration if Terraform does not manage it.
 
 **`401` in the function logs.** Three different causes, and the body tells you
 which:

@@ -211,7 +211,8 @@ aws cloudformation deploy \
    ![Raw docdb_connections_open series](https://github.com/rknightion/grafana-cloud-reference-examples/raw/main/examples/docdb-connection-attribution/screenshots/03-raw-series.png)
 
 4. **Import the dashboard.** In Grafana, **Dashboards → New → Import**, upload
-   `dashboards/connections-by-user.json`, and choose your Prometheus data source.
+   `dashboards/connections-by-user.json`. Open the imported dashboard and select
+   your source from the **Prometheus data source** variable at the top.
 
    ![Open connections by user](https://github.com/rknightion/grafana-cloud-reference-examples/raw/main/examples/docdb-connection-attribution/screenshots/02-open-connections-by-user.png)
 
@@ -241,6 +242,14 @@ instance and never closes them.
 | `INCLUDE_CLIENT_ADDRESS` | `false` | Add the client host (no port) as the `client_address` label. |
 | `LOG_LEVEL` | `INFO` | The function's own log level. |
 | `LOG_DEBUG_SAMPLE_RATE` | `0` | Fraction of invocations, 0 to 1, that log at DEBUG whatever `LOG_LEVEL` says. `0.05` gives DEBUG detail to diagnose with while paying for it on one invocation in twenty. |
+
+To override the DocumentDB CA bundle with Terraform, put `DOCDB_CA_BUNDLE_URL`
+in the `extra_environment_variables` map in `terraform.tfvars`. CloudFormation
+does not expose this setting as a parameter.
+
+CloudWatch log retention is finite by default. Terraform accepts
+`log_retention_days = 0` as an explicit opt-out: logs never expire and storage
+charges can grow. CloudFormation requires finite retention.
 
 The schedule is `rate(1 minute)` by default (`schedule_expression` / `ScheduleExpression`).
 

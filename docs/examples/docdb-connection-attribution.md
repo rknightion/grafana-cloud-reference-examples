@@ -185,8 +185,9 @@ aws cloudformation deploy \
    ![Raw docdb_connections_open series](../assets/screenshots/docdb-connection-attribution/03-raw-series.png)
 
 4. **Import the dashboard.** In Grafana, **Dashboards -> New -> Import**, upload
-   [`dashboards/connections-by-user.json`](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/dashboards/connections-by-user.json),
-   and choose your Prometheus data source.
+   [`dashboards/connections-by-user.json`](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/dashboards/connections-by-user.json).
+   Open the imported dashboard and select your source from the **Prometheus data source** variable
+   at the top.
 
    ![Open connections by user](../assets/screenshots/docdb-connection-attribution/02-open-connections-by-user.png)
 
@@ -200,14 +201,25 @@ aws cloudformation deploy \
 | --- | --- | --- |
 | `DOCDB_CLUSTER_ID` | required | Cluster identifier. Every available instance in it is queried. |
 | `DOCDB_CREDENTIALS_SECRET_ID` | required | Secret with `{"username", "password"}` for the least-privilege user. |
+| `DOCDB_CA_BUNDLE_URL` | the RDS global bundle | CA bundle for TLS to DocumentDB, fetched once per cold start. |
 | `AUDIT_LOG_GROUP` | `/aws/docdb/<cluster>/audit` | Where the cluster exports its audit log. |
 | `AUDIT_BACKFILL_MINUTES` | `10080` (7 days) | How far back the first run reads. |
+| `ATTRIBUTION_TABLE` | set by the stack | DynamoDB table name. |
 | `MAPPING_TTL_DAYS` | `14` | How long a socket-to-user mapping lives without being seen. |
 | `GRAFANA_CLOUD_OTLP_ENDPOINT` | required | OTLP gateway base URL, ending `/otlp`. |
 | `GRAFANA_CLOUD_CREDENTIALS_SECRET_ID` | required | Secret with `{"tenant_id", "token"}`, or a bare token. |
+| `GRAFANA_CLOUD_TENANT_ID` | empty | Stack id, if the secret holds a bare token. |
 | `INCLUDE_CLIENT_ADDRESS` | `false` | Add the client host (no port) as the `client_address` label. |
 | `LOG_LEVEL` | `INFO` | The function's own log level. |
 | `LOG_DEBUG_SAMPLE_RATE` | `0` | Fraction of invocations, 0 to 1, that log at DEBUG whatever `LOG_LEVEL` says. `0.05` gives DEBUG detail to diagnose with while paying for it on one invocation in twenty. |
+
+To override the DocumentDB CA bundle with Terraform, put `DOCDB_CA_BUNDLE_URL` in the
+`extra_environment_variables` map in `terraform.tfvars`. CloudFormation does not expose this
+setting as a parameter.
+
+CloudWatch log retention is finite by default. Terraform accepts `log_retention_days = 0` as an
+explicit opt-out: logs never expire and storage charges can grow. CloudFormation requires finite
+retention.
 
 The schedule is `rate(1 minute)` by default.
 
