@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+from threading import Barrier
+from typing import Any
 
 from docdb_connection_attribution.store import AttributionStore, mapping_key
 from docdb_fakes import FakeDynamoDB
@@ -32,3 +34,26 @@ def test_a_hit_near_expiry_gets_its_ttl_extended(ddb: FakeDynamoDB) -> None:
     ddb.items[pk]["expires_at"] = {"N": str(int(time.time()) + 3600)}
     store.lookup([("i1", "192.0.2.10:5000"), ("i1", "192.0.2.10:6000")])
     assert ddb.updates == [pk]
+
+
+def test_stale_hits_refresh_concurrently_without_recreating_a_deleted_item() -> None:
+    deleted = mapping_key("i1", "192.0.2.10:5000")
+    barrier = Barrier(2)
+
+    class ExpiringDynamoDB(FakeDynamoDB):
+        def update_item(self, **kw: Any) -> None:
+            barrier.wait(timeout=2)
+            if kw["Key"]["pk"]["S"] == deleted:
+                del self.items[deleted]
+            super().update_item(**kw)
+
+    ddb = ExpiringDynamoDB()
+    store = AttributionStore(ddb, "t", ttl_days=14)
+    keys = [("i1", "192.0.2.10:5000"), ("i1", "192.0.2.10:6000")]
+    for instance, client in keys:
+        store.record(instance, client, "u", 1)
+        ddb.items[mapping_key(instance, client)]["expires_at"] = {"N": "1"}
+
+    assert store.lookup(keys) == dict.fromkeys(keys, "u")
+    assert store.lookup(keys) == {keys[1]: "u"}
+    assert ddb.updates == [mapping_key(*keys[1])]

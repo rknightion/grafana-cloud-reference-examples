@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 CHECKPOINT_KEY = "checkpoint"
 _BATCH_GET_LIMIT = 100
+_WRITE_WORKERS = 8
 
 
 class DynamoDBSender(Protocol):
@@ -96,6 +98,19 @@ class AttributionStore:
             if _error_code(exc) != "ConditionalCheckFailedException":
                 raise
 
+    def record_page(self, mappings: Mapping[tuple[str, str], tuple[int, str]]) -> None:
+        """Wait for all distinct socket writes before the caller advances the audit token."""
+        if not mappings:
+            return
+
+        def write(entry: tuple[tuple[str, str], tuple[int, str]]) -> None:
+            (instance, client), (ts_ms, user) = entry
+            self.record(instance, client, user, ts_ms)
+
+        with ThreadPoolExecutor(max_workers=_WRITE_WORKERS) as pool:
+            for _ in pool.map(write, mappings.items(), buffersize=_WRITE_WORKERS):
+                pass  # Consume the results so that a failed write prevents a checkpoint advance.
+
     def lookup(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
         """Users for these (instance, ip:port) sockets. Refreshes the TTL of each hit, so a
         connection that stays open keeps its attribution beyond the TTL."""
@@ -115,15 +130,28 @@ class AttributionStore:
                     if int(item.get("expires_at", {}).get("N", "0")) < refresh_before:
                         stale.append(pk)
                 request = resp.get("UnprocessedKeys") or {}
-        expires_at = str(int(time.time()) + self._ttl_seconds)
-        for pk in stale:
+        if stale:
+            expires_at = str(int(time.time()) + self._ttl_seconds)
+            with ThreadPoolExecutor(max_workers=_WRITE_WORKERS) as pool:
+                for _ in pool.map(
+                    lambda pk: self._refresh(pk, expires_at), stale, buffersize=_WRITE_WORKERS
+                ):
+                    pass
+        return found
+
+    def _refresh(self, pk: str, expires_at: str) -> None:
+        try:
             self._client.update_item(
                 TableName=self._table,
                 Key={"pk": {"S": pk}},
                 UpdateExpression="SET expires_at = :e",
+                # A TTL deletion between the read and refresh must not recreate a userless row.
+                ConditionExpression="attribute_exists(pk)",
                 ExpressionAttributeValues={":e": {"N": expires_at}},
             )
-        return found
+        except Exception as exc:
+            if _error_code(exc) != "ConditionalCheckFailedException":
+                raise
 
 
 def _error_code(exc: Exception) -> str:
