@@ -1,5 +1,5 @@
 {
-  "common/nodejs": "0.2.0",
+  "common/nodejs": "0.2.1",
   "common/python": "0.3.0",
   "examples/adobe-aem": "0.4.1",
   "examples/docdb-connection-attribution": "0.4.1",
