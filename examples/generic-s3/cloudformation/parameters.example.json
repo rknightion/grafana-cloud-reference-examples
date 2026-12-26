@@ -10,7 +10,7 @@
   { "ParameterKey": "GrafanaCloudLokiTenantId", "ParameterValue": "123456" },
   { "ParameterKey": "CredentialsSecretId", "ParameterValue": "grafana-cloud/loki" },
 
-  { "ParameterKey": "ServiceName", "ParameterValue": "acme-app-logs" },
+  { "ParameterKey": "ServiceName", "ParameterValue": "generic-s3" },
   {
     "ParameterKey": "StaticLabelsJson",
     "ParameterValue": "{\"env\":\"prod\",\"region\":\"eu-west-1\"}"

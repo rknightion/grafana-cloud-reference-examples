@@ -77,10 +77,11 @@ token.
 ## What this creates in your AWS account
 
 - A Lambda function (Python 3.15, arm64, 1024 MB, 600 s timeout) and its execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no never-expire option:
-  that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage charges can
+  grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret you created above
 
@@ -157,10 +158,12 @@ worth setting even with a single environment.
 Do these in order. Each one narrows the problem down.
 
 1. **Wait for AEM to forward, then watch the function run.** Forwarding is on a schedule, not
-   instant, so allow up to an hour for the first object. To avoid waiting, copy an AEM log file into
-   the bucket yourself.
+   instant, so allow up to an hour for the first object. To avoid waiting, upload a recent AEM
+   access log under the configured prefix. Substitute its filename for
+   `author_aemaccess_2026-07-24.log` in both places below.
 
    ```bash
+   aws s3 cp ./author_aemaccess_2026-07-24.log s3://acme-aem-logs/aem/author_aemaccess_2026-07-24.log
    aws logs tail /aws/lambda/grafana-cloud-adobe-aem --since 1h --follow
    ```
 
@@ -197,17 +200,22 @@ CloudFormation parameter.
 | `LINE_CONTENT` | `raw` | `raw` ships the original line; `message` ships only the readable part |
 | `SNIFF_CONTENT` | `true` | Identify the log type from the first line when the key does not |
 | `CORRELATE_REQUESTS` | `true` | Pair the request log's `->` and `<-` lines |
+| `MAX_PENDING_REQUESTS` | `20000` | Correlation buffer cap |
 | `DROP_CLIENT_IP` | `false` | Omit `client_ip` from metadata |
 | `LOG_UTC_OFFSET_SECONDS` | `0` | For the two log formats that carry no timezone |
 | `MAX_TIMESTAMP_AGE_SECONDS` | `0` (off) | Stamp older lines at ingestion time. Set before a replay |
+| `SOURCE_KEY_SUFFIX` | empty | Only process keys with this suffix |
 | `LOKI_STATIC_LABELS` | `{}` | JSON object of extra labels. Low cardinality only |
+| `LOKI_BATCH_MAX_LINES` | `5000` | Lines per Loki push |
+| `LOKI_BATCH_MAX_BYTES` | `4194304` | Approximate bytes per Loki push |
 | `LOG_LEVEL` | `INFO` | The function's own logging, not the data being shipped |
 | `LOG_DEBUG_SAMPLE_RATE` | `0` | Fraction of invocations, 0 to 1, that log at DEBUG whatever `LOG_LEVEL` says. `0.05` gives DEBUG detail to diagnose with while paying for it on one invocation in twenty. |
 
 ### Labels, and what deliberately is not one
 
 Labels are **deployment coordinates only**: `service_name`, `aem_program_id`, `aem_env_id`,
-`aem_env_type`, `aem_tier`, `log_type`, and `level` (only on the four HTTP log types). Everything
+`aem_env_type`, `aem_tier`, `log_type`, and `level` (only on `aemerror`, `aemdispatcher` and
+`aemhttpderror`). Everything
 the parsers extract - `path`, `status`, `status_class`, `method`, `client_ip`, `duration_ms`,
 `cache_status`, `logger`, `exception` and more - goes into **structured metadata** instead. `status`
 looks like it should be a label and must not be: it multiplies every other label, and nobody

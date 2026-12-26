@@ -134,8 +134,8 @@ lines Loki may already hold. That is the design, not a bug, and there is no
 idempotency store behind it.
 
 **Whether Loki can collapse the copy depends on the timestamp.** Loki treats two
-entries as the same only when their labels, line content and nanosecond timestamp
-all match. It rejects such a copy at ingest while the original is still in the
+entries as the same only when their labels, line content, structured metadata
+and nanosecond timestamp all match. It rejects such a copy at ingest while the original is still in the
 ingester's head block, and merges identical entries on read. Neither is a
 guarantee: a copy that arrives after the original was flushed, or a query whose
 partial responses are merged, can still show both.

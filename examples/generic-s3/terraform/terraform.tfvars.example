@@ -21,7 +21,7 @@ grafana_cloud_loki_tenant_id = "123456"
 #   rm -f /tmp/gc-loki.json
 credentials_secret_id = "grafana-cloud/loki"
 
-service_name = "acme-app-logs"
+service_name = "generic-s3"
 
 # Low cardinality only. Anything that varies per object or per record belongs in
 # the log line, not here.
@@ -31,9 +31,9 @@ static_labels = {
 }
 
 # The function's own operational logs, not the data being shipped.
-log_level          = "INFO"
+log_level             = "INFO"
 log_debug_sample_rate = 0
-log_retention_days = 30
+log_retention_days    = 30
 
 # Uncomment before a first run against a bucket with a large existing backlog,
 # or the fan-out will hit Loki's per-tenant rate limit.

@@ -85,10 +85,11 @@ but upload the function code and wire S3 events differently.
 
 - A Lambda function (Python 3.15, arm64, 1024 MB, 600 s timeout) and its
   execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no
-  never-expire option: that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage
+  charges can grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret
   you created above
@@ -186,9 +187,11 @@ Do these in order. Each one narrows the problem down.
 
 **1. Wait for AEM to forward, then watch the function run.** Forwarding is on a
 schedule, not instant, so allow up to an hour for the first object. To avoid
-waiting, copy an AEM log file into the bucket yourself.
+waiting, upload a recent AEM access log under the configured prefix. Substitute
+its filename for `author_aemaccess_2026-07-24.log` in both places below.
 
 ```bash
+aws s3 cp ./author_aemaccess_2026-07-24.log s3://acme-aem-logs/aem/author_aemaccess_2026-07-24.log
 aws logs tail /aws/lambda/grafana-cloud-adobe-aem --since 1h --follow
 ```
 

@@ -62,10 +62,11 @@ but upload the function code and wire S3 events differently.
 ## What this creates in your AWS account
 
 - A Lambda function (Python 3.15, arm64) and its execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no
-  never-expire option: that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage
+  charges can grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret
   you created above
@@ -109,6 +110,8 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides \
       SourceBucketName=acme-logs \
+      SourcePrefix=app-logs/ \
+      SourceSuffix=.gz \
       GrafanaCloudLokiEndpoint=https://logs-prod-012.grafana.net \
       GrafanaCloudLokiTenantId=123456 \
       CredentialsSecretId=grafana-cloud/loki \
@@ -138,8 +141,8 @@ Do these in order. Each one narrows the problem down.
 **1. Drop a file in and watch the function run.**
 
 ```bash
-printf 'hello from generic-s3\n' > /tmp/probe.log
-aws s3 cp /tmp/probe.log s3://acme-logs/app-logs/probe.log
+printf 'hello from generic-s3\n' | gzip -c > /tmp/probe.log.gz
+aws s3 cp /tmp/probe.log.gz s3://acme-logs/app-logs/probe.log.gz
 
 # Terraform prints the name; for CloudFormation it is the stack name.
 aws logs tail /aws/lambda/grafana-cloud-generic-s3 --since 5m --follow
@@ -148,7 +151,7 @@ aws logs tail /aws/lambda/grafana-cloud-generic-s3 --since 5m --follow
 A successful invocation logs one JSON line per object:
 
 ```json
-{"level":"INFO","message":"object shipped","uri":"s3://acme-logs/app-logs/probe.log","lines":1}
+{"level":"INFO","message":"object shipped","uri":"s3://acme-logs/app-logs/probe.log.gz","lines":1}
 ```
 
 **2. Query it back in Grafana.** In *Explore*, pick your Loki data source and run:
@@ -181,9 +184,11 @@ aws sqs get-queue-attributes --queue-url "$DLQ_URL" \
 
 ## Configuration
 
-Both IaC paths set these on the function. Every one has a matching Terraform
-variable and CloudFormation parameter, so prefer changing it there rather than
-editing the function by hand.
+These are environment variables read by the function. Prefer the dedicated IaC
+inputs where available. `MAX_TIMESTAMP_AGE_SECONDS`, `LOKI_COMPRESS` and
+`LOKI_MAX_RETRIES` have no dedicated input in either path. Set them through
+Terraform's `extra_environment_variables` map, or add them to the function's
+`Environment.Variables` in the CloudFormation template.
 
 | Variable | Default | What it does |
 | --- | --- | --- |

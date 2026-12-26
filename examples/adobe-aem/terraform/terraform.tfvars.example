@@ -53,7 +53,7 @@ aem_env_type   = "prod"
 
 # --- Parsing -----------------------------------------------------------------
 
-service_name = "acme-aem"
+service_name = "adobe-aem"
 
 # raw is lossless. Switch to "message" to drop the timestamp and node id that
 # are already in structured metadata, for roughly 40% less volume on aemerror.
@@ -68,9 +68,9 @@ drop_client_ip = false
 # max_timestamp_age_seconds = 518400
 
 # The function's own operational logs, not the AEM logs being shipped.
-log_level          = "INFO"
+log_level             = "INFO"
 log_debug_sample_rate = 0
-log_retention_days = 30
+log_retention_days    = 30
 
 # Uncomment before a first run against a bucket with an existing backlog of AEM
 # logs, or the fan-out will hit Loki's per-tenant rate limit.

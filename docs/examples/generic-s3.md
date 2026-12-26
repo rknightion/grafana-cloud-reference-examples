@@ -54,10 +54,11 @@ token.
 ## What this creates in your AWS account
 
 - A Lambda function (Python 3.15, arm64) and its execution role
-- A CloudWatch log group with an explicit retention. There is deliberately no never-expire option:
-  that is a slow-growing bill nobody notices
+- A CloudWatch log group with finite retention by default. Terraform accepts
+  `log_retention_days = 0` as an explicit opt-out: logs never expire and storage charges can
+  grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
-- An S3 bucket notification onto that queue
+- A path for S3 object events to reach the queue, wired as described below
 - CloudWatch alarms on function errors and on dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret you created above
 
@@ -102,6 +103,8 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides \
       SourceBucketName=acme-logs \
+      SourcePrefix=app-logs/ \
+      SourceSuffix=.gz \
       GrafanaCloudLokiEndpoint=https://logs-prod-012.grafana.net \
       GrafanaCloudLokiTenantId=123456 \
       CredentialsSecretId=grafana-cloud/loki \
@@ -128,8 +131,8 @@ Do these in order. Each one narrows the problem down.
 1. **Drop a file in and watch the function run.**
 
    ```bash
-   printf 'hello from generic-s3\n' > /tmp/probe.log
-   aws s3 cp /tmp/probe.log s3://acme-logs/app-logs/probe.log
+   printf 'hello from generic-s3\n' | gzip -c > /tmp/probe.log.gz
+   aws s3 cp /tmp/probe.log.gz s3://acme-logs/app-logs/probe.log.gz
    aws logs tail /aws/lambda/grafana-cloud-generic-s3 --since 5m --follow
    ```
 
@@ -143,8 +146,10 @@ Do these in order. Each one narrows the problem down.
 
 ## Configuration
 
-Both IaC paths set these on the function, each with a matching Terraform variable and
-CloudFormation parameter.
+These are environment variables read by the function. Prefer the dedicated IaC inputs where
+available. `MAX_TIMESTAMP_AGE_SECONDS`, `LOKI_COMPRESS` and `LOKI_MAX_RETRIES` have no dedicated
+input in either path. Set them through Terraform's `extra_environment_variables` map, or add them
+to the function's `Environment.Variables` in the CloudFormation template.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -159,7 +164,10 @@ CloudFormation parameter.
 | `TIMESTAMP_FORMAT` | `rfc3339` | `rfc3339`, `epoch_s`, `epoch_ms`, `epoch_us`, `epoch_ns`, or a `strptime` pattern. |
 | `MAX_TIMESTAMP_AGE_SECONDS` | `0` (off) | Fall back to ingestion time for anything older, instead of having it rejected. |
 | `LOKI_STATIC_LABELS` | `{}` | JSON object of extra labels, e.g. `{"env":"prod"}`. Low cardinality only. |
+| `LOKI_BATCH_MAX_LINES` | `5000` | Lines per push. |
+| `LOKI_BATCH_MAX_BYTES` | `4194304` | Approximate bytes per push. |
 | `LOKI_COMPRESS` | `true` | gzip the push body. |
+| `LOKI_MAX_RETRIES` | `5` | Attempts per batch before giving up. |
 | `LOG_LEVEL` | `INFO` | The function's own logging, not the data being shipped. |
 | `LOG_DEBUG_SAMPLE_RATE` | `0` | Fraction of invocations, 0 to 1, that log at DEBUG whatever `LOG_LEVEL` says. `0.05` gives DEBUG detail to diagnose with while paying for it on one invocation in twenty. |
 
