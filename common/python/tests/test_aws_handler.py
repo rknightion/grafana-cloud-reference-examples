@@ -185,7 +185,10 @@ class TestProcessMessages:
         marker = "XQ"
         body = (marker + " synthetic line\n").encode() * 1_000
         reader = S3ObjectReader(client=FakeS3Client(body))
-        opener = FakeOpener([http_error(429, body=body, retry_after="0")])
+        responses = (
+            [] if failure_class == "permanent" else [http_error(429, body=body, retry_after="0")]
+        )
+        opener = FakeOpener(responses)
         loki = LokiClient(loki_config(max_retries=1), lambda: "fake", opener=opener)
 
         def ship(ref: S3ObjectRef) -> int:
