@@ -185,7 +185,7 @@ class TestProcessMessages:
         marker = "XQ"
         body = (marker + " synthetic line\n").encode() * 1_000
         reader = S3ObjectReader(client=FakeS3Client(body))
-        responses = (
+        responses: list[int | Exception] = (
             [] if failure_class == "permanent" else [http_error(429, body=body, retry_after="0")]
         )
         opener = FakeOpener(responses)
