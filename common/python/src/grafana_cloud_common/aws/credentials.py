@@ -38,7 +38,14 @@ DEFAULT_CACHE_TTL_SECONDS = 900.0
 # Keys accepted inside a JSON secret, in preference order. Several are supported
 # because customers store this alongside credentials for other tools and the
 # naming is never consistent.
-_TOKEN_KEYS = ("token", "loki_token", "password", "api_key", "grafana_cloud_token")
+_TOKEN_KEYS = (
+    "token",
+    "loki_token",
+    "password",
+    "api_key",
+    "grafana_cloud_token",
+    "access_policy_token",
+)
 _TENANT_KEYS = ("tenant_id", "username", "user", "instance_id", "loki_user")
 
 

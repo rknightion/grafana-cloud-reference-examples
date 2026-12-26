@@ -29,7 +29,14 @@ export const DEFAULT_CACHE_TTL_SECONDS = 900;
  * because customers store this alongside credentials for other tools and the
  * naming is never consistent.
  */
-const TOKEN_KEYS = ['token', 'loki_token', 'password', 'api_key', 'grafana_cloud_token'];
+const TOKEN_KEYS = [
+  'token',
+  'loki_token',
+  'password',
+  'api_key',
+  'grafana_cloud_token',
+  'access_policy_token',
+];
 const TENANT_KEYS = ['tenant_id', 'username', 'user', 'instance_id', 'loki_user'];
 
 /**

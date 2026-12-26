@@ -88,10 +88,16 @@ rm -f /tmp/gc-loki.txt
 ```
 
 Inside a JSON secret, the token is read from the first of `token`, `loki_token`,
-`password`, `api_key` or `grafana_cloud_token` that is present, and the tenant id
-from the first of `tenant_id`, `username`, `user`, `instance_id` or `loki_user`.
-Several spellings are accepted because customers store this alongside credentials
-for other tools and the naming is never consistent.
+`password`, `api_key`, `grafana_cloud_token` or `access_policy_token` that is
+present, and the tenant id from the first of `tenant_id`, `username`, `user`,
+`instance_id` or `loki_user`. Several spellings are accepted because customers
+store this alongside credentials for other tools and the naming is never
+consistent.
+
+A vended telemetry secret uses `access_policy_token` and carries no tenant id,
+so you still need to configure the tenant id separately through the example's
+environment variable (`GRAFANA_CLOUD_LOKI_TENANT_ID` or
+`GRAFANA_CLOUD_TENANT_ID`).
 
 ## Why the token is never an IaC input
 
