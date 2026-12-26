@@ -14,7 +14,7 @@ from typing import Any, Protocol
 import pytest
 
 from grafana_cloud_common.aws.s3 import S3ObjectReader, S3ObjectRef
-from grafana_cloud_common.errors import ParseError, RetryableError
+from grafana_cloud_common.errors import ParseError, PermanentError, RetryableError
 from grafana_cloud_common.loki import LokiClient, validate_labels
 from grafana_cloud_common.testing import FakeOpener, FakeS3Client
 
@@ -24,6 +24,7 @@ class LoadHandler(Protocol):
 
 
 REF = S3ObjectRef(bucket="acme-logs", key="team/app/2026-09-11/app.log.gz", size_bytes=42)
+S3_TEST_EVENT = {"Service": "Amazon S3", "Event": "s3:TestEvent"}
 
 
 class TestLabels:
@@ -262,6 +263,41 @@ def object_created(key: str) -> dict[str, Any]:
 
 
 class TestLambdaHandler:
+    def test_direct_setup_is_acknowledged_without_a_push(self, load_handler: LoadHandler) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"unrelated line\n")
+
+        assert handler.lambda_handler(S3_TEST_EVENT, InvocationContext()) == {
+            "batchItemFailures": []
+        }
+        assert not opener.recorded
+
+    @pytest.mark.parametrize(
+        "event",
+        [
+            {"Service": "Amazon S3"},
+            {**S3_TEST_EVENT, "Service": "Other"},
+            {**S3_TEST_EVENT, "Event": "ObjectCreated:Put"},
+            {**S3_TEST_EVENT, "Records": None},
+        ],
+        ids=["missing-event", "wrong-service", "wrong-event", "invalid-records"],
+    )
+    def test_direct_setup_does_not_hide_malformed_events(
+        self, load_handler: LoadHandler, event: dict[str, Any]
+    ) -> None:
+        with pytest.raises(PermanentError, match="unrecognised event shape"):
+            load_handler().lambda_handler(event, InvocationContext())
+
+    def test_direct_setup_marker_does_not_hide_object_records(
+        self, load_handler: LoadHandler
+    ) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"example line\n")
+        event = {**S3_TEST_EVENT, "Records": [object_created("good.log")]}
+
+        assert handler.lambda_handler(event, InvocationContext()) == {"batchItemFailures": []}
+        assert pushed(opener)["streams"][0]["values"][0][1] == "example line"
+
     def test_delivery_fails_the_invocation_for_a_bad_direct_object(
         self, load_handler: LoadHandler
     ) -> None:
