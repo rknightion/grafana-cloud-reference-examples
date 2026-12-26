@@ -7,6 +7,8 @@ bad template are all failures nobody would notice until a customer hit them.
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import sys
 import zipfile
@@ -613,6 +615,47 @@ class TestEventBridgePrerequisiteGuides:
             if "EventBridgePrerequisite" in failure
         ]
         assert reported == missing, "EventBridgePrerequisite guide violations did not match"
+
+
+class TestQuickStartContract:
+    @pytest.mark.parametrize("example", ["generic-s3", "adobe-aem"])
+    def test_starter_inputs_match_verification(self, example: str) -> None:
+        directory = REPO_ROOT / "examples" / example
+        verification = (
+            (directory / "README.md")
+            .read_text(encoding="utf-8")
+            .split("## Check it worked", 1)[1]
+            .split("\n## ", 1)[0]
+        )
+        tfvars = (directory / "terraform" / "terraform.tfvars.example").read_text(encoding="utf-8")
+        tf = dict(re.findall(r'^([a-z_]+)\s*=\s*"([^"]*)"', tfvars, re.MULTILINE))
+        cfn = {
+            row["ParameterKey"]: row["ParameterValue"]
+            for row in json.loads(
+                (directory / "cloudformation" / "parameters.example.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+        }
+
+        services = set(re.findall(r'service_name="([^"]+)"', verification))
+        assert {tf["service_name"], cfn["ServiceName"]} == services, (
+            "starter service names do not match the verification queries"
+        )
+        probe = re.search(r"^aws s3 cp \S+ s3://[^/]+/(\S+)", verification, re.MULTILINE)
+        assert probe is not None, "verification does not show which S3 key to use"
+        key = probe.group(1)
+        assert key.startswith(tf["source_prefix"]) and key.endswith(tf["source_suffix"])
+        assert key.startswith(cfn["SourcePrefix"]) and key.endswith(cfn.get("SourceSuffix", ""))
+
+    @pytest.mark.parametrize("example", ["generic-s3", "adobe-aem", "docdb-connection-attribution"])
+    def test_site_table_covers_the_bundle_configuration(self, example: str) -> None:
+        readme = REPO_ROOT / "examples" / example / "README.md"
+        site_page = REPO_ROOT / "docs" / "examples" / f"{example}.md"
+        variables = re.compile(r"^\| `([A-Z][A-Z0-9_]+)` \|", re.MULTILINE)
+        bundle = set(variables.findall(readme.read_text(encoding="utf-8")))
+        site = set(variables.findall(site_page.read_text(encoding="utf-8")))
+        assert bundle <= site, f"site configuration is missing {sorted(bundle - site)}"
 
 
 class TestRootReadmeTable:
