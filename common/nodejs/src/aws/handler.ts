@@ -11,9 +11,9 @@
  * They are normalised to the same S3ObjectRef list so a handler has one path.
  */
 
-import { PermanentError } from '../errors.js';
+import { ConfigError, ParseError, PermanentError, RetryableError } from '../errors.js';
 import { getLogger } from '../logger.js';
-import { objectUri, type S3ObjectRef } from './s3.js';
+import type { S3ObjectRef } from './s3.js';
 
 const LOG = getLogger('aws.handler');
 
@@ -129,7 +129,7 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
   const detailType = event['detail-type'];
   if (typeof detailType === 'string' && detailType.startsWith('Object ')) {
     if (detailType !== 'Object Created') {
-      LOG.debug('ignoring eventbridge event', { detail_type: detailType });
+      LOG.debug('ignoring eventbridge event');
       return [];
     }
     const detail = event['detail'];
@@ -143,8 +143,7 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
   const records = event['Records'];
   if (!Array.isArray(records)) {
     throw new PermanentError(
-      `unrecognised event shape; keys were ${Object.keys(event).sort().join(', ')}. ` +
-        `Expected an S3 notification, an SQS batch, or an EventBridge S3 event.`,
+      'unrecognised event shape. Expected an S3 notification, an SQS batch, or an EventBridge S3 event.',
     );
   }
 
@@ -166,28 +165,27 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
         // Reported as failed rather than skipped. A `continue` here would have
         // Lambda delete the message as handled, so a malformed record would
         // vanish without ever reaching the DLQ.
-        LOG.error('sqs record has no string body', { message_id: messageId });
+        LOG.error('sqs record has no string body', { failure_class: 'permanent' });
         messages.push({ objects: [], messageId });
         continue;
       }
       let inner: unknown;
       try {
         inner = JSON.parse(body);
-      } catch (cause) {
-        // A poison message. Reported as failed so it reaches the DLQ rather
-        // than being silently dropped.
-        LOG.error('sqs body is not JSON', { message_id: messageId, cause: String(cause) });
+      } catch {
+        // Report as failed without including the parser diagnostic.
+        LOG.error('sqs body is not JSON', { failure_class: 'permanent' });
         messages.push({ objects: [], messageId });
         continue;
       }
       if (typeof inner !== 'object' || inner === null || Array.isArray(inner)) {
-        LOG.error('sqs body is not a JSON object', { message_id: messageId });
+        LOG.error('sqs body is not a JSON object', { failure_class: 'permanent' });
         messages.push({ objects: [], messageId });
         continue;
       }
       const payload = inner as Record<string, unknown>;
       if (payload['Service'] === S3_TEST_EVENT_SERVICE && 'Event' in payload) {
-        LOG.info('ignoring s3 test event', { message_id: messageId });
+        LOG.info('ignoring s3 test event');
         continue;
       }
       const innerRecords = payload['Records'];
@@ -212,6 +210,43 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
 
   if (directObjects.length > 0) messages.push({ objects: directObjects });
   return messages;
+}
+
+function objectFailureFields(cause: unknown) {
+  // Select fixed messages; do not serialise the rejection or its name.
+  if (cause instanceof ConfigError) {
+    return {
+      error_type: 'ConfigError',
+      failure_class: 'permanent',
+      reason: 'invalid configuration',
+    };
+  }
+  if (cause instanceof ParseError) {
+    return {
+      error_type: 'ParseError',
+      failure_class: 'permanent',
+      reason: 'object could not be parsed',
+    };
+  }
+  if (cause instanceof PermanentError) {
+    return {
+      error_type: 'PermanentError',
+      failure_class: 'permanent',
+      reason: 'object cannot be processed as submitted',
+    };
+  }
+  if (cause instanceof RetryableError) {
+    return {
+      error_type: 'RetryableError',
+      failure_class: 'retryable',
+      reason: 'temporary failure',
+    };
+  }
+  return {
+    error_type: 'unknown',
+    failure_class: 'retryable',
+    reason: 'unexpected error; investigate before redriving',
+  };
 }
 
 export interface ProcessOptions {
@@ -277,11 +312,7 @@ export async function processMessages(
         // Deliberately broad: one bad object must not fail the whole batch.
         failed = true;
         outcome.objectsFailed += 1;
-        LOG.error('object failed', {
-          uri: objectUri(ref),
-          error_type: (cause as { name?: string }).name ?? typeof cause,
-          cause: String(cause),
-        });
+        LOG.error('object failed', objectFailureFields(cause));
       }
     }
     if (failed && message.messageId) outcome.failedMessageIds.push(message.messageId);
