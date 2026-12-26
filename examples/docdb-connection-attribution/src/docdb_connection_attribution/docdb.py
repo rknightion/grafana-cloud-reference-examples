@@ -6,10 +6,14 @@ import json
 import os
 import tempfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait
+from threading import Lock
+from time import monotonic
 from typing import Any, Protocol
 
-from pymongo import MongoClient
-from pymongo.errors import OperationFailure
+from botocore.exceptions import BotoCoreError, ClientError
+from pymongo import MongoClient, timeout
+from pymongo.errors import OperationFailure, PyMongoError
 
 from grafana_cloud_common import ConfigError
 
@@ -31,6 +35,8 @@ CURRENT_OP_PIPELINE: list[dict[str, Any]] = [
 
 
 UNAUTHORIZED = 13
+_POLL_WORKERS = 8
+_InstanceSnapshot = tuple[str, list[dict[str, Any]]]
 
 
 class RdsSender(Protocol):
@@ -42,23 +48,71 @@ class SecretsSender(Protocol):
     def get_secret_value(self, **kwargs: Any) -> Any: ...
 
 
-def instance_endpoints(rds: RdsSender, cluster_id: str) -> list[tuple[str, str]]:
-    """(instance id, endpoint address) for every available instance in the cluster.
+def poll_instances(
+    rds: RdsSender, cluster_id: str, lister: ConnectionLister, *, deadline: float
+) -> tuple[dict[str, _InstanceSnapshot], dict[str, str]]:
+    """Return the snapshots received by the deadline and a reason for each failed member."""
 
-    $currentOp only reports the instance it runs on, so each one is queried directly; the
-    cluster endpoint would show the primary alone.
-    """
-    clusters = rds.describe_db_clusters(DBClusterIdentifier=cluster_id)["DBClusters"]
-    if not clusters:
-        raise ConfigError(f"DocumentDB cluster {cluster_id!r} not found")
-    out: list[tuple[str, str]] = []
-    for member in clusters[0].get("DBClusterMembers", []):
-        instance_id = member["DBInstanceIdentifier"]
-        inst = rds.describe_db_instances(DBInstanceIdentifier=instance_id)["DBInstances"][0]
-        endpoint = inst.get("Endpoint") or {}
-        if inst.get("DBInstanceStatus") == "available" and endpoint.get("Address"):
-            out.append((instance_id, str(endpoint["Address"])))
-    return out
+    def remaining() -> float:
+        return max(0.0, deadline - monotonic())
+
+    def poll(instance: str) -> _InstanceSnapshot | None:
+        if not remaining():
+            raise TimeoutError("polling deadline exceeded")
+        info = rds.describe_db_instances(DBInstanceIdentifier=instance)["DBInstances"][0]
+        endpoint = info.get("Endpoint") or {}
+        if info.get("DBInstanceStatus") != "available" or not endpoint.get("Address"):
+            return None
+        host = str(endpoint["Address"])
+        # $currentOp only reports the instance it runs on. Use its own endpoint, not the
+        # cluster endpoint, and share one time limit across the command and cursor reads.
+        budget = remaining()
+        if not budget:
+            raise TimeoutError("polling deadline exceeded")
+        try:
+            with timeout(min(budget, 10.0)):
+                connections = lister.open_connections(host)
+        except PyMongoError:
+            if remaining():
+                lister.forget(host)
+            raise
+        if not remaining():
+            raise TimeoutError("polling deadline exceeded")
+        return host, connections
+
+    if not remaining():
+        raise TimeoutError("no time left to discover DocumentDB members")
+    pool = ThreadPoolExecutor(max_workers=_POLL_WORKERS)
+    try:
+        discovery = pool.submit(rds.describe_db_clusters, DBClusterIdentifier=cluster_id)
+        try:
+            clusters = discovery.result(timeout=remaining())["DBClusters"]
+        except TimeoutError as exc:
+            raise TimeoutError("could not discover DocumentDB members before the deadline") from exc
+        if not clusters:
+            raise ConfigError(f"DocumentDB cluster {cluster_id!r} not found")
+        jobs = {
+            member["DBInstanceIdentifier"]: pool.submit(poll, member["DBInstanceIdentifier"])
+            for member in clusters[0].get("DBClusterMembers", [])
+        }
+        done, _ = wait(jobs.values(), timeout=remaining())
+        snapshots: dict[str, _InstanceSnapshot] = {}
+        failures: dict[str, str] = {}
+        for instance, job in jobs.items():
+            if job not in done:
+                failures[instance] = "polling deadline exceeded"
+                continue
+            try:
+                snapshot = job.result()
+            except (PyMongoError, BotoCoreError, ClientError, TimeoutError) as exc:
+                failures[instance] = str(exc)
+            else:
+                if snapshot is not None:
+                    snapshots[instance] = snapshot
+        return snapshots, failures
+    finally:
+        # Do not let a running network call hold up export; the SDK timeouts bound its tail.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def docdb_credentials(secrets: SecretsSender, secret_id: str) -> tuple[str, str]:
@@ -97,36 +151,36 @@ class ConnectionLister:
     authenticate event, so reconnecting each minute would add audit volume for nothing.
     """
 
-    __slots__ = ("_ca_path", "_clients", "_password", "_username")
+    __slots__ = ("_ca_path", "_clients", "_lock", "_password", "_username")
 
     def __init__(self, username: str, password: str, ca_path: str) -> None:
         self._username = username
         self._password = password
         self._ca_path = ca_path
         self._clients: dict[str, MongoClient[dict[str, Any]]] = {}
+        self._lock = Lock()
 
     def _client(self, host: str) -> MongoClient[dict[str, Any]]:
-        client = self._clients.get(host)
-        if client is None:
-            client = MongoClient(
-                host=host,
-                port=27017,
-                directConnection=True,
-                username=self._username,
-                password=self._password,
-                authSource="admin",
-                tls=True,
-                tlsCAFile=self._ca_path,
-                retryWrites=False,
-                appName="docdb-connection-attribution",
-                # Bounded so a stalled network read fails inside the Lambda deadline instead
-                # of hanging the run until it is killed with no log line.
-                serverSelectionTimeoutMS=10_000,
-                connectTimeoutMS=5_000,
-                socketTimeoutMS=10_000,
-            )
-            self._clients[host] = client
-        return client
+        with self._lock:
+            client = self._clients.get(host)
+            if client is None:
+                client = MongoClient(
+                    host=host,
+                    port=27017,
+                    directConnection=True,
+                    username=self._username,
+                    password=self._password,
+                    authSource="admin",
+                    tls=True,
+                    tlsCAFile=self._ca_path,
+                    retryWrites=False,
+                    appName="docdb-connection-attribution",
+                    serverSelectionTimeoutMS=10_000,
+                    connectTimeoutMS=5_000,
+                    socketTimeoutMS=10_000,
+                )
+                self._clients[host] = client
+            return client
 
     def open_connections(self, host: str) -> list[dict[str, Any]]:
         # A database-level aggregate; iterating the cursor follows getMore, so a cluster with
@@ -148,6 +202,7 @@ class ConnectionLister:
             raise
 
     def forget(self, host: str) -> None:
-        client = self._clients.pop(host, None)
+        with self._lock:
+            client = self._clients.pop(host, None)
         if client is not None:
             client.close()
