@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.1...adobe-aem-v0.4.2) (2026-12-26)
+
+
+### Bug fixes
+
+* align the S3 queue visibility and alarm defaults ([#297](https://github.com/rknightion/grafana-cloud-reference-examples/issues/297)) ([ab9baf7](https://github.com/rknightion/grafana-cloud-reference-examples/commit/ab9baf7f0da8577e6fccda899dca01431dde5a0f))
+
+
+### Documentation
+
+* clarify log transformation settings in both AEM guides ([#305](https://github.com/rknightion/grafana-cloud-reference-examples/issues/305)) ([adb5b91](https://github.com/rknightion/grafana-cloud-reference-examples/commit/adb5b914bcee88e3d3648a423b3b6b8b64821d0d))
+
 ## [0.4.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.0...adobe-aem-v0.4.1) (2026-12-26)
 
 

@@ -1,7 +1,7 @@
 {
   "common/nodejs": "0.2.1",
   "common/python": "0.3.1",
-  "examples/adobe-aem": "0.4.1",
+  "examples/adobe-aem": "0.4.2",
   "examples/docdb-connection-attribution": "0.4.1",
   "examples/generic-s3": "0.3.1"
 }
