@@ -24,8 +24,15 @@ if ! command -v rg >/dev/null 2>&1; then
   exit 1
 fi
 
-repo_root=$(git rev-parse --show-toplevel)
-cd "$repo_root"
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  status=$?
+  echo "public-release scan: a Git working tree is required" >&2
+  exit "$status"
+}
+cd "$repo_root" 2>/dev/null || {
+  echo "public-release scan: could not enter the Git working tree" >&2
+  exit 1
+}
 
 self="scripts/public-release-scan.sh"
 failed=0
@@ -68,37 +75,24 @@ declare -a RG_ARGS=(
   --glob "!${self}"
 )
 
-if ! history_list=$(git rev-list --all); then
+if ! history_list=$(git rev-list --all 2>/dev/null); then
   echo "public-release scan: could not enumerate reachable Git history" >&2
   exit 2
 fi
 history_revisions=()
+revision_count=0
 while IFS= read -r revision && [[ -n $revision ]]; do
   history_revisions+=("$revision")
+  ((++revision_count))
 done <<<"$history_list"
 
-# Runs a search and writes its matches to stdout. A no-match status of 1 is a
-# clean result; anything above 1 means the search itself broke, which must abort
-# the whole scan rather than read as "found nothing".
-#
-# The status is returned rather than acted on here, because every caller invokes
-# this inside $(...) and an `exit` in a command substitution only leaves the
-# subshell - which is how an earlier version of this script printed a regex
-# error and then reported a pass.
-run_search() {
-  local status=0
-  "$@" || status=$?
-  return "$status"
-}
-
-# Wraps run_search for the callers: captures output, and kills the scan on a
-# search failure.
+# Call in a plain assignment so an error also exits the parent under set -e.
+# Search tools can echo input or patterns on stderr, so report only the status.
 search_or_die() {
   local output status=0
-  output=$(run_search "$@") || status=$?
+  output=$("$@" 2>/dev/null) || status=$?
   if ((status > 1)); then
-    echo "public-release scan: search command failed with status $status: $*" >&2
-    echo "A failed search is not a clean result. Fix the pattern." >&2
+    echo "public-release scan: search command failed with status $status" >&2
     exit 2
   fi
   printf '%s' "$output"
@@ -108,27 +102,31 @@ search_or_die() {
 scan_pattern() {
   local label=$1 pattern=$2 mode=$3
   shift 3
-  local -a tree=(rg "${RG_ARGS[@]}" -n)
-  local -a history=(git grep -I -n)
+  local -a tree=(rg --no-config "${RG_ARGS[@]}" --color=never -n)
+  local -a history=(git grep -I --no-color --no-column -n)
   local -a history_paths=(-- . ":(exclude)${self}")
   case $mode in
     fixed)
       tree+=(-F)
       history+=(-F)
       ;;
-    regex|regex-ignorecase)
+    regex|regex-ignorecase|regex-matches)
       tree+=(--glob '!LICENSE')
       history+=(-E)
       history_paths+=(':(exclude)LICENSE')
       if [[ $mode == regex-ignorecase ]]; then
         tree+=(-i)
         history+=(-i)
+      elif [[ $mode == regex-matches ]]; then
+        # The allowlist tests one match at a time, without its file or line prefix.
+        tree+=(-o --no-filename --no-line-number)
+        history+=(-o -h --no-line-number)
       fi
       ;;
     home-path)
-      # The fingerprint filter needs plain, case-sensitive, line-numbered hits.
-      tree+=(--no-config --color=never --case-sensitive)
-      history+=(--no-color --no-column -E)
+      # The fingerprint filter needs case-sensitive, line-numbered hits.
+      tree+=(--case-sensitive)
+      history+=(-E)
       ;;
     *)
       echo "public-release scan: unknown scan mode $mode" >&2
@@ -136,7 +134,7 @@ scan_pattern() {
       ;;
   esac
 
-  local location hits
+  local location hits separators
   for location in 'the working tree' 'reachable Git history'; do
     if [[ $location == 'the working tree' ]]; then
       hits=$(search_or_die "${tree[@]}" -- "$pattern" .)
@@ -149,8 +147,9 @@ scan_pattern() {
       hits=$("$@" "$hits")
     fi
     if [[ -n $hits ]]; then
-      printf '%s\n' "$hits"
-      echo "public-release scan: found $label in $location" >&2
+      separators=${hits//[!$'\n']/}
+      printf 'public-release scan: found %s in %s (matches: %d)\n' \
+        "$label" "$location" "$((${#separators} + 1))" >&2
       failed=1
     fi
   done
@@ -217,18 +216,17 @@ while (($# > 0)); do
       shift
       ;;
     *)
-      echo "public-release scan: unknown argument $1" >&2
+      echo "public-release scan: unknown argument" >&2
       exit 2
       ;;
   esac
 done
 
 if [[ -n $patterns_file ]]; then
-  if [[ ! -r $patterns_file ]]; then
-    echo "public-release scan: --patterns-file $patterns_file is not readable" >&2
+  if ! identity_pattern=$(tr -d '\n' 2>/dev/null <"$patterns_file"); then
+    echo "public-release scan: --patterns-file is not readable" >&2
     exit 2
   fi
-  identity_pattern=$(tr -d '\n' <"$patterns_file")
 else
   identity_pattern="${GCRE_IDENTIFIER_PATTERN:-${CUSTOMER_IDENTIFIER_PATTERN:-${GCINSIGHT_CUSTOMER_IDENTIFIER_PATTERN:-}}}"
 fi
@@ -265,7 +263,10 @@ filter_home_path_hits() {
   while IFS= read -r hit; do
     if [[ $hit =~ $aem_line || $hit =~ $legacy_line ]]; then
       # Fingerprint the complete line, without its search prefix or newline.
-      fingerprint=$(printf '%s' "${hit:${#BASH_REMATCH[0]}}" | git hash-object --stdin) || return 2
+      if ! fingerprint=$(printf '%s' "${hit:${#BASH_REMATCH[0]}}" | git hash-object --stdin 2>/dev/null); then
+        echo "public-release scan: could not fingerprint a home path match" >&2
+        return 2
+      fi
       case "${BASH_REMATCH[2]}:$fingerprint" in
         # The URL and two repository paths in the AEM fixture, not local paths.
         "$aem:eb6033189d205cf138112373d62fb7fbb1e1bf8a" | \
@@ -281,21 +282,21 @@ filter_home_path_hits() {
 
 scan_pattern "an absolute home path" '/(Users|home)/' home-path filter_home_path_hits
 
-# Search for candidates first; neither search backend supports look-around.
-filter_allowed_lines() {
-  search_or_die rg -v -- "$1" <<<"$2"
+# Each input record is a candidate match, not the source line containing it.
+filter_allowed_matches() {
+  search_or_die rg -v --no-config -- "$1" <<<"$2"
 }
 
 # 123456789012 is the account id AWS itself uses in documentation, and every
 # example here uses it, so it is the one allowed form.
 scan_pattern "a real AWS account id in an ARN" \
-  "arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:" regex \
-  filter_allowed_lines "123456789012"
+  "arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:" regex-matches \
+  filter_allowed_matches ':123456789012:$'
 
 # 123456 is the placeholder tenant id used throughout the examples.
 scan_pattern "a real Grafana Cloud tenant id" \
-  "GRAFANA_CLOUD_LOKI_TENANT_ID[[:space:]]*[=:][[:space:]]*[\"']?[0-9]{5,}" regex \
-  filter_allowed_lines "[^0-9]123456([^0-9]|$)"
+  "GRAFANA_CLOUD_LOKI_TENANT_ID[[:space:]]*[=:][[:space:]]*[\"']?[0-9]{5,}" regex-matches \
+  filter_allowed_matches '[^0-9]123456$'
 
 # --- Forbidden filenames -----------------------------------------------------
 #
@@ -317,33 +318,43 @@ forbidden_names=(
   .pypirc
 )
 
-for name in "${forbidden_names[@]}"; do
-  if git ls-files --cached --others --exclude-standard -- "**/${name}" "${name}" | rg -q .; then
-    echo "public-release scan: found forbidden file name $name in the working tree" >&2
+# Consume the entire NUL-delimited list: a quiet search could close the pipe
+# early and interrupt Git. Inspect both statuses so Git's failure (even 1) is
+# never confused with ripgrep's ordinary no-match status.
+scan_names() {
+  local label=$1 pattern=$2
+  shift 2
+  local -a statuses
+  if "$@" 2>/dev/null | rg --null-data --no-config -- "$pattern" >/dev/null 2>&1; then
+    echo "public-release scan: found $label" >&2
     failed=1
+  else
+    statuses=("${PIPESTATUS[@]}")
+    if ((statuses[0] != 0 || statuses[1] != 1)); then
+      printf 'public-release scan: could not check for %s (git: %d, rg: %d)\n' \
+        "$label" "${statuses[0]}" "${statuses[1]}" >&2
+      exit 2
+    fi
   fi
-  if git log --all --format= --name-only --diff-filter=A | rg -qx ".*(^|/)${name//./\\.}"; then
-    echo "public-release scan: $name was committed at some point and is still reachable" >&2
-    failed=1
-  fi
-done
+}
+
+name_pattern=$(IFS='|'; printf '%s' "${forbidden_names[*]}")
+name_pattern="(^|/)(${name_pattern//./\\.})$"
+scan_names 'a forbidden file name in the working tree' "$name_pattern" \
+  git ls-files -z --cached --others --exclude-standard
+scan_names 'a forbidden file name in reachable Git history' "$name_pattern" \
+  git log --all --format= --name-only -z --diff-filter=A
 
 # --- Binaries, archives and key containers -----------------------------------
 #
 # Not a security rule on its own, but an opaque blob is exactly where a
 # credential hides from every scan above.
 
-archive_pattern='\.(7z|bin|db|dmg|exe|gz|jks|key|kubeconfig|p12|pem|pfx|pkg|sqlite|tar|tgz|zip)$'
-
-if git ls-files --cached --others --exclude-standard | rg -i "$archive_pattern"; then
-  echo "public-release scan: found an archive, binary, key container or local database" >&2
-  failed=1
-fi
-
-if git log --all --format= --name-only | rg -i "$archive_pattern"; then
-  echo "public-release scan: an archive, binary or key container is reachable in Git history" >&2
-  failed=1
-fi
+archive_pattern='(?i)\.(7z|bin|db|dmg|exe|gz|jks|key|kubeconfig|p12|pem|pfx|pkg|sqlite|tar|tgz|zip)$'
+scan_names 'an archive, binary or key container in the working tree' "$archive_pattern" \
+  git ls-files -z --cached --others --exclude-standard
+scan_names 'an archive, binary or key container in reachable Git history' "$archive_pattern" \
+  git log --all --format= --name-only -z
 
 if ((failed != 0)); then
   echo >&2
@@ -353,4 +364,4 @@ if ((failed != 0)); then
   exit 1
 fi
 
-echo "Public-release scan passed: $(git rev-list --all --count) revisions, working tree clean."
+echo "Public-release scan passed: $revision_count revisions, working tree clean."
