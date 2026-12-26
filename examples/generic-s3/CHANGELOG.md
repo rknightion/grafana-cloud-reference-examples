@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.3.1...generic-s3-v0.3.2) (2026-12-26)
+
+
+### Bug fixes
+
+* align the S3 queue visibility and alarm defaults ([#297](https://github.com/rknightion/grafana-cloud-reference-examples/issues/297)) ([ab9baf7](https://github.com/rknightion/grafana-cloud-reference-examples/commit/ab9baf7f0da8577e6fccda899dca01431dde5a0f))
+
 ## [0.3.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.3.0...generic-s3-v0.3.1) (2026-12-26)
 
 
