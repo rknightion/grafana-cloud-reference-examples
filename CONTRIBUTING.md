@@ -16,8 +16,9 @@ download and deploy; nothing here deploys itself. `just setup` installs the Pyth
 the version in `.python-version`), the Node workspace, the Terraform providers and the tflint
 plugins, so you need `uv`, Node, Terraform and `tflint`. `just --list` shows every task.
 
-`just check` runs the publication scan, `fmt`, `lint`, `test`, IaC validation and the conformance
-checks; pull request CI also runs `just package-all` and checks that the release bundles build
+Run `just setup` before `just check`. The gate validates each Terraform module without initialising
+it again. To run Terraform validation on its own, use `just tf-validate`, which also initialises the
+modules. Pull request CI also runs `just package-all` and checks that the release bundles build
 reproducibly. The identity half of the publication scan needs a secret pattern set that a fork pull
 request does not receive, so it is skipped there and a maintainer re-runs it before merge. Never put
 an account, tenant, stack or customer identifier in a file, an issue or a pull request.

@@ -66,9 +66,9 @@ test:
     npm test --silent
     uv run --all-packages --locked ast-grep test
 
-# The complete local gate, and the pre-commit gate. Everything here runs with only the language toolchains installed.
+# The complete local and CI gate. Run just setup first.
 [group('check')]
-check: public-release-scan fmt-check lint typecheck test
+check: public-release-scan fmt-check _tf-validate-all lint typecheck test
     @echo "check: green"
 
 # Scan the working tree and every reachable Git revision for credentials, environment identity and forbidden filenames.
@@ -124,16 +124,9 @@ package-all:
 new-example name runtime="python":
     uv run --locked python tools/new_example.py {{ name }} --runtime {{ runtime }}
 
-# terraform validate every shared module and every example's root module.
+# Initialise and validate every shared Terraform module and example root module.
 [group('infra')]
-tf-validate: _tf-init-all
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for dir in common/terraform/modules/*/ examples/*/terraform/; do
-        [[ -f "${dir}versions.tf" ]] || continue
-        echo "==> terraform validate ${dir}"
-        terraform -chdir="${dir}" validate
-    done
+tf-validate: _tf-init-all _tf-validate-all
 
 # Lint and template-check every CloudFormation template.
 [group('infra')]
@@ -153,6 +146,16 @@ _tf-init-all:
     for dir in common/terraform/modules/*/ examples/*/terraform/; do
         [[ -f "${dir}versions.tf" ]] || continue
         terraform -chdir="${dir}" init -backend=false -input=false >/dev/null
+    done
+
+[private]
+_tf-validate-all:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for dir in common/terraform/modules/*/ examples/*/terraform/; do
+        [[ -f "${dir}versions.tf" ]] || continue
+        echo "==> terraform validate ${dir}"
+        terraform -chdir="${dir}" validate
     done
 
 # tflint refuses to run at all with an uninstalled plugin, so this is not
