@@ -4,8 +4,11 @@ import time
 from threading import Barrier
 from typing import Any
 
+import pytest
 from docdb_connection_attribution.store import AttributionStore, mapping_key
 from docdb_fakes import FakeDynamoDB
+
+from grafana_cloud_common import RetryableError
 
 
 def test_an_older_event_never_overwrites_a_newer_user(ddb: FakeDynamoDB) -> None:
@@ -24,6 +27,29 @@ def test_lookup_batches_and_retries_unprocessed_keys() -> None:
         store.record(i, c, "u", 1)
     assert len(store.lookup(keys)) == 250
     assert ddb.batch_calls == 4  # three chunks of up to 100, plus one retry of held-back keys
+
+
+def test_persistent_unprocessed_keys_are_not_a_successful_miss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    class ThrottledDynamoDB(FakeDynamoDB):
+        def batch_get_item(self, **kw: Any) -> dict[str, Any]:
+            self.batch_calls += 1
+            # Eventually let an unbounded implementation exit instead of hanging the test.
+            if self.batch_calls == 16:
+                return {}
+            return {"UnprocessedKeys": kw["RequestItems"]}
+
+    ddb = ThrottledDynamoDB()
+    store = AttributionStore(ddb, "t", ttl_days=14)
+    with pytest.raises(RetryableError, match="incomplete attribution lookup"):
+        store.lookup([("i1", "192.0.2.10:5000")])
+    assert 1 < ddb.batch_calls < 16
+    assert sleeps
+    assert all(0 <= delay < 1 for delay in sleeps)
 
 
 def test_a_hit_near_expiry_gets_its_ttl_extended(ddb: FakeDynamoDB) -> None:

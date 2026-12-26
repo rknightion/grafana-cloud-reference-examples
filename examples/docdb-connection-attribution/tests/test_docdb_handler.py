@@ -16,17 +16,46 @@ from docdb_fakes import FakeDynamoDB, FakeLogs, auth_event
 from opentelemetry.sdk.metrics.export import Gauge, MetricExportResult, MetricsData
 from pymongo.errors import NetworkTimeout
 
+from grafana_cloud_common import RetryableError
 
+
+@pytest.mark.parametrize(
+    "stalled_lookup",
+    [pytest.param(False, id="member-stalls"), pytest.param(True, id="lookup-stall")],
+)
 def test_slow_members_do_not_delay_healthy_export(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stalled_lookup: bool
 ) -> None:
-    hanging = ("slow-one", "slow-two")
+    hanging = () if stalled_lookup else ("slow-one", "slow-two")
     healthy = ("healthy-one", "healthy-two")
     members = (*hanging, *healthy)
     blocked = Event()
     discovering_second = Event()
     started = {instance: Event() for instance in hanging}
     sent: list[tuple[float, MetricsData]] = []
+    held_clients = {"192.0.2.10:5001", "192.0.2.10:5002"}
+    waiting_on_retry = Event()
+    retry_finished = Event()
+
+    class DynamoDB(FakeDynamoDB):
+        def batch_get_item(self, **kw: Any) -> dict[str, Any]:
+            request = kw["RequestItems"]
+            ((table, batch),) = request.items()
+            keys = batch["Keys"]
+            held = [key for key in keys if key["pk"]["S"].rsplit("#", 1)[1] in held_clients]
+            if not stalled_lookup or not held:
+                return super().batch_get_item(**kw)
+            if held == keys:
+                waiting_on_retry.set()
+                try:
+                    blocked.wait(timeout=3)
+                    return super().batch_get_item(**kw)
+                finally:
+                    retry_finished.set()
+            served = [key for key in keys if key not in held]
+            response = super().batch_get_item(RequestItems={table: {"Keys": served}})
+            response["UnprocessedKeys"] = {table: {"Keys": held}}
+            return response
 
     class Rds:
         def describe_db_clusters(self, **_: Any) -> dict[str, Any]:
@@ -66,7 +95,20 @@ def test_slow_members_do_not_delay_healthy_export(
                 started[self.host].set()
                 blocked.wait(timeout=3)
                 raise NetworkTimeout("simulated stall")
-            return [{"client": "192.0.2.10:5000", "active": False}]
+            connections: list[dict[str, Any]] = [{"client": "192.0.2.10:5000", "active": False}]
+            if stalled_lookup and self.host == healthy[0]:
+                connections.extend(
+                    [
+                        {"client": "192.0.2.10:5001", "active": False},
+                        {
+                            "client": "192.0.2.10:5002",
+                            "active": True,
+                            "effectiveUsers": [{"user": "direct"}],
+                        },
+                        {"client": "192.0.2.10:5003", "active": False},  # genuine miss
+                    ]
+                )
+            return connections
 
         def command(self, *_: Any) -> dict[str, Any]:
             return {"users": [{"user": "test", "roles": [{"role": "read", "db": "app"}]}]}
@@ -85,7 +127,7 @@ def test_slow_members_do_not_delay_healthy_export(
         def shutdown(self) -> None:
             pass
 
-    ddb = FakeDynamoDB()
+    ddb = DynamoDB()
     clients = {
         "logs": FakeLogs([[auth_event(name, "192.0.2.10:5000", "test", 1) for name in healthy]]),
         "dynamodb": ddb,
@@ -113,7 +155,7 @@ def test_slow_members_do_not_delay_healthy_export(
     try:
         handler = importlib.import_module(module_name)
         monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400, raising=False)
-        monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.1, raising=False)
+        monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.4 if stalled_lookup else 0.1)
         deadline = monotonic() + 1.5
 
         class Context:
@@ -132,14 +174,20 @@ def test_slow_members_do_not_delay_healthy_export(
         watchdog = Timer(2.0, unblock)
         watchdog.start()
         try:
-            with pytest.raises(
-                RuntimeError, match="could not list connections on slow-one, slow-two"
-            ):
-                handler.lambda_handler({}, Context())
+            if stalled_lookup:
+                with pytest.raises(RetryableError, match="incomplete attribution lookup"):
+                    handler.lambda_handler({}, Context())
+            else:
+                with pytest.raises(
+                    RuntimeError, match="could not list connections on slow-one, slow-two"
+                ):
+                    handler.lambda_handler({}, Context())
         finally:
             unblock()
             watchdog.cancel()
             watchdog.join()
+            if waiting_on_retry.is_set():
+                assert retry_finished.wait(timeout=3)
     finally:
         sys.modules.pop(module_name, None)
 
@@ -157,5 +205,9 @@ def test_slow_members_do_not_delay_healthy_export(
         for point in metric.data.data_points
         if point.attributes is not None
     }
-    assert points == {(instance, "test"): 1 for instance in healthy}
+    expected = {(instance, "test"): 1 for instance in healthy}
+    if stalled_lookup:
+        assert waiting_on_retry.is_set()
+        expected.update({(healthy[0], "direct"): 1, (healthy[0], "<unattributed>"): 1})
+    assert points == expected
     assert "checkpoint" in ddb.items
