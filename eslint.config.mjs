@@ -1,9 +1,10 @@
 // Flat config. Deliberately small: the type checker does most of the work here,
 // so eslint only carries the rules tsc cannot express.
 import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-export default tseslint.config(
+export default defineConfig(
   {
     ignores: [
       '**/dist/**',
