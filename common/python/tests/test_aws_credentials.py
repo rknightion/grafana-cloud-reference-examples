@@ -5,7 +5,11 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError
 
-from grafana_cloud_common.aws.credentials import CredentialProvider, parse_secret
+from grafana_cloud_common.aws.credentials import (
+    CredentialProvider,
+    GrafanaCloudCredential,
+    parse_secret,
+)
 from grafana_cloud_common.errors import ConfigError, PermanentError, RetryableError
 
 
@@ -43,9 +47,33 @@ class TestParseSecret:
         assert credential.token == "glc_abc"
         assert credential.tenant_id == "123456"
 
-    @pytest.mark.parametrize("key", ["token", "loki_token", "password", "api_key"])
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "token",
+            "loki_token",
+            "password",
+            "api_key",
+            "grafana_cloud_token",
+            "access_policy_token",
+        ],
+    )
     def test_accepts_the_token_under_any_common_key(self, key: str) -> None:
         assert parse_secret(f'{{"{key}":"glc_abc"}}').token == "glc_abc"
+
+    def test_accepts_vended_telemetry_secret_with_access_policy_token(self) -> None:
+        payload = (
+            '{"stack_slug":"demo","stack_region":"prod-us-east-0",'
+            '"access_policy_name":"demo-telemetry-publisher",'
+            '"access_policy_token":"glc_example_token"}'
+        )
+        assert parse_secret(payload) == GrafanaCloudCredential(
+            token="glc_example_token", tenant_id=None
+        )
+
+    def test_existing_token_keys_take_precedence_over_access_policy_token(self) -> None:
+        payload = '{"grafana_cloud_token":"glc_primary","access_policy_token":"glc_vended"}'
+        assert parse_secret(payload).token == "glc_primary"
 
     @pytest.mark.parametrize("key", ["username", "user", "instance_id", "loki_user"])
     def test_accepts_the_tenant_under_any_common_key(self, key: str) -> None:
@@ -57,7 +85,7 @@ class TestParseSecret:
             parse_secret("   ")
 
     def test_rejects_json_with_no_token(self) -> None:
-        with pytest.raises(ConfigError, match="no token"):
+        with pytest.raises(ConfigError, match="access_policy_token"):
             parse_secret('{"tenant_id":"123456"}')
 
     def test_rejects_a_json_array(self) -> None:
@@ -73,6 +101,18 @@ class TestCredentialProvider:
     def test_a_static_token_never_calls_aws(self) -> None:
         provider = CredentialProvider(None, static_token="glc_local")
         assert provider.token() == "glc_local"
+
+    def test_resolves_vended_telemetry_secret_with_access_policy_token(self) -> None:
+        payload = (
+            '{"stack_slug":"demo","stack_region":"prod-us-east-0",'
+            '"access_policy_name":"demo-telemetry-publisher",'
+            '"access_policy_token":"glc_example_token"}'
+        )
+        provider = CredentialProvider("secret", client=FakeSecretsManager(payload))
+        assert provider.resolve() == GrafanaCloudCredential(
+            token="glc_example_token", tenant_id=None
+        )
+        assert provider.token() == "glc_example_token"
 
     def test_caches_within_the_ttl(self) -> None:
         client = FakeSecretsManager('{"token":"glc_abc"}')

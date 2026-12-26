@@ -223,13 +223,17 @@ variable "allow_preview_runtime" {
 }
 
 variable "architecture" {
-  description = "arm64 or x86_64."
+  description = <<-EOT
+    Lambda CPU architecture. Must match `runtime.architecture` in
+    example.yaml; `just lint` fails if the two disagree.
+  EOT
   type        = string
   default     = "arm64"
 
   validation {
-    condition     = contains(["arm64", "x86_64"], var.architecture)
-    error_message = "architecture must be arm64 or x86_64."
+    # The package is built for arm64, and its compiled wheels load on no other.
+    condition     = contains(["arm64"], var.architecture)
+    error_message = "architecture must be arm64 (the bundled wheels are compiled for arm64)."
   }
 }
 
@@ -245,13 +249,13 @@ variable "memory_mb" {
 }
 
 variable "timeout_seconds" {
-  description = "Invocation timeout. Must comfortably exceed one join-and-export run against the cluster's audit log."
+  description = "Invocation timeout. Must exceed the 12-second post-poll export reserve and comfortably cover one join-and-export run against the cluster's audit log."
   type        = number
   default     = 60
 
   validation {
-    condition     = var.timeout_seconds >= 1 && var.timeout_seconds <= 900
-    error_message = "timeout_seconds must be between 1 and 900."
+    condition     = var.timeout_seconds >= 13 && var.timeout_seconds <= 900
+    error_message = "timeout_seconds must be between 13 and 900 (the handler reserves 12 seconds after polling)."
   }
 }
 

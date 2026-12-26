@@ -243,12 +243,14 @@ Parameters:
   TimeoutSeconds:
     Type: Number
     Default: 60
-    MinValue: 1
+    MinValue: 13
     MaxValue: 900
     Description: >-
-      Invocation timeout. Runs must not overlap - the checkpoint this function
-      keeps in DynamoDB is single-writer - which is why the function is also
-      deployed with reserved concurrency of 1 rather than a parameter here.
+      Invocation timeout (at least 13 seconds; the handler reserves 12 seconds
+      after polling for attribution, role reads and export). Runs must not
+      overlap - the checkpoint this function keeps in DynamoDB is
+      single-writer - which is why the function is also deployed with reserved
+      concurrency of 1 rather than a parameter here.
 
   # --- Observability --------------------------------------------------------
   LogLevel:

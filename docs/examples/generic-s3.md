@@ -259,9 +259,10 @@ all, over *Last 6 hours*.
 applying, re-apply so the policy follows.
 
 **Something is in the dead-letter queue.** Check the `object failed` log for each object in the
-notification. See the
+notification. See [diagnosing failed deliveries](../loki-ingestion.md#diagnosing-failed-deliveries)
+for the failure fields and redrive precautions, and the
 [redrive runbook](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/generic-s3/README.md#troubleshooting)
-before moving messages back to the source queue.
+for the queue command.
 
 ## Limitations
 
