@@ -38,8 +38,12 @@ class FakeDynamoDB:
 
     def update_item(self, **kw: Any) -> None:
         pk = kw["Key"]["pk"]["S"]
+        if "ConditionExpression" in kw and pk not in self.items:
+            raise _ConditionalCheckFailedError()
         self.updates.append(pk)
-        self.items[pk]["expires_at"] = kw["ExpressionAttributeValues"][":e"]
+        self.items.setdefault(pk, {"pk": {"S": pk}})["expires_at"] = kw[
+            "ExpressionAttributeValues"
+        ][":e"]
 
     def batch_get_item(self, **kw: Any) -> dict[str, Any]:
         self.batch_calls += 1
