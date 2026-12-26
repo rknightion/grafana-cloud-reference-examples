@@ -1,5 +1,4 @@
-"""The handler itself is not imported in tests: it resolves AWS clients and secrets at module
-scope, and everything with branching lives in the modules these tests exercise directly."""
+"""Shared fixtures; handler tests patch network clients before importing the entry point."""
 
 from __future__ import annotations
 

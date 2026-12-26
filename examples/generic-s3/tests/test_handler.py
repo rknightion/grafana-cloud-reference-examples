@@ -1,10 +1,8 @@
 """Tests for generic-s3.
 
-Scoped to what is specific to this example: label derivation, timestamp
-extraction and the key-suffix skip. The S3 reading, batching, Loki push and
-partial-failure handling are covered by common/python/tests and are not retested
-here - a copy in every example makes changing the shared code expensive for no
-extra coverage.
+Cover example-specific behaviour and the Lambda delivery contract through the
+entry point. The shared S3 reader, batcher and Loki client are tested separately
+in common/python/tests.
 """
 
 from __future__ import annotations
@@ -16,6 +14,7 @@ from typing import Any, Protocol
 import pytest
 
 from grafana_cloud_common.aws.s3 import S3ObjectReader, S3ObjectRef
+from grafana_cloud_common.errors import ParseError, PermanentError, RetryableError
 from grafana_cloud_common.loki import LokiClient, validate_labels
 from grafana_cloud_common.testing import FakeOpener, FakeS3Client
 
@@ -25,6 +24,7 @@ class LoadHandler(Protocol):
 
 
 REF = S3ObjectRef(bucket="acme-logs", key="team/app/2026-09-11/app.log.gz", size_bytes=42)
+S3_TEST_EVENT = {"Service": "Amazon S3", "Event": "s3:TestEvent"}
 
 
 class TestLabels:
@@ -241,35 +241,130 @@ class TestShipObject:
         assert line == '{"a":1,"b":2}'
 
 
+class InvocationContext:
+    aws_request_id = "req-1"
+    function_name = "test"
+    function_version = "$LATEST"
+    memory_limit_in_mb = "512"
+
+    def __init__(self, remaining_ms: int = 300_000) -> None:
+        self._remaining_ms = remaining_ms
+
+    def get_remaining_time_in_millis(self) -> int:
+        return self._remaining_ms
+
+
+def object_created(key: str) -> dict[str, Any]:
+    return {
+        "eventSource": "aws:s3",
+        "eventName": "ObjectCreated:Put",
+        "s3": {"bucket": {"name": "example-logs"}, "object": {"key": key}},
+    }
+
+
 class TestLambdaHandler:
+    def test_direct_setup_is_acknowledged_without_a_push(self, load_handler: LoadHandler) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"unrelated line\n")
+
+        assert handler.lambda_handler(S3_TEST_EVENT, InvocationContext()) == {
+            "batchItemFailures": []
+        }
+        assert not opener.recorded
+
+    @pytest.mark.parametrize(
+        "event",
+        [
+            {"Service": "Amazon S3"},
+            {**S3_TEST_EVENT, "Service": "Other"},
+            {**S3_TEST_EVENT, "Event": "ObjectCreated:Put"},
+            {**S3_TEST_EVENT, "Records": None},
+        ],
+        ids=["missing-event", "wrong-service", "wrong-event", "invalid-records"],
+    )
+    def test_direct_setup_does_not_hide_malformed_events(
+        self, load_handler: LoadHandler, event: dict[str, Any]
+    ) -> None:
+        with pytest.raises(PermanentError, match="unrecognised event shape"):
+            load_handler().lambda_handler(event, InvocationContext())
+
+    def test_direct_setup_marker_does_not_hide_object_records(
+        self, load_handler: LoadHandler
+    ) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"example line\n")
+        event = {**S3_TEST_EVENT, "Records": [object_created("good.log")]}
+
+        assert handler.lambda_handler(event, InvocationContext()) == {"batchItemFailures": []}
+        assert pushed(opener)["streams"][0]["values"][0][1] == "example line"
+
+    def test_delivery_fails_the_invocation_for_a_bad_direct_object(
+        self, load_handler: LoadHandler
+    ) -> None:
+        handler = load_handler()
+        wire(handler, b"not JSON\n")
+
+        with pytest.raises(ParseError, match="not valid JSON"):
+            handler.lambda_handler({"Records": [object_created("bad.jsonl")]}, InvocationContext())
+
+    def test_delivery_completes_for_a_good_direct_object(self, load_handler: LoadHandler) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"example line\n")
+
+        assert handler.lambda_handler(
+            {"Records": [object_created("good.log")]}, InvocationContext()
+        ) == {"batchItemFailures": []}
+        assert pushed(opener)["streams"][0]["values"][0][1] == "example line"
+
+    def test_delivery_reports_only_the_failed_queue_message(
+        self, load_handler: LoadHandler
+    ) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"example line\n")
+        event = {
+            "Records": [
+                {
+                    "eventSource": "aws:sqs",
+                    "messageId": message_id,
+                    "body": json.dumps({"Records": [object_created(key)]}),
+                }
+                for message_id, key in [("failed", "bad.jsonl"), ("succeeded", "good.log")]
+            ]
+        }
+
+        assert handler.lambda_handler(event, InvocationContext()) == {
+            "batchItemFailures": [{"itemIdentifier": "failed"}]
+        }
+        assert pushed(opener)["streams"][0]["values"][0][2]["object_key"] == "good.log"
+
+    def test_delivery_fails_when_direct_work_cannot_start_before_timeout(
+        self, load_handler: LoadHandler
+    ) -> None:
+        handler = load_handler()
+        opener = wire(handler, b"example line\n")
+
+        with pytest.raises(RetryableError, match="not enough time"):
+            handler.lambda_handler(
+                {"Records": [object_created("good.log")]}, InvocationContext(remaining_ms=1)
+            )
+        assert not opener.recorded
+
     def test_an_event_with_no_objects_returns_an_empty_failure_list(
         self, load_handler: LoadHandler
     ) -> None:
         handler = load_handler()
 
-        class Context:
-            aws_request_id = "req-1"
-
-            def get_remaining_time_in_millis(self) -> int:
-                return 300_000
-
         body = {"Service": "Amazon S3", "Event": "s3:TestEvent"}
         event = {"Records": [{"eventSource": "aws:sqs", "messageId": "m-1", "body": str(body)}]}
         # A str()'d dict is not JSON, so this is the poison-message path: reported
         # as failed rather than silently acknowledged.
-        assert handler.lambda_handler(event, Context()) == {
+        assert handler.lambda_handler(event, InvocationContext()) == {
             "batchItemFailures": [{"itemIdentifier": "m-1"}]
         }
 
     def test_a_genuine_test_event_is_acknowledged(self, load_handler: LoadHandler) -> None:
         handler = load_handler()
 
-        class Context:
-            aws_request_id = "req-1"
-
-            def get_remaining_time_in_millis(self) -> int:
-                return 300_000
-
         body = json.dumps({"Service": "Amazon S3", "Event": "s3:TestEvent"})
         event = {"Records": [{"eventSource": "aws:sqs", "messageId": "m-1", "body": body}]}
-        assert handler.lambda_handler(event, Context()) == {"batchItemFailures": []}
+        assert handler.lambda_handler(event, InvocationContext()) == {"batchItemFailures": []}
