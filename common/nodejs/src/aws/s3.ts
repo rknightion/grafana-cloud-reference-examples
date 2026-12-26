@@ -7,7 +7,6 @@
  */
 
 import { createGunzip } from 'node:zlib';
-import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 
 import {
@@ -74,6 +73,8 @@ export interface S3ObjectReaderOptions {
   readonly client?: S3Sender;
   readonly clientConfig?: S3ClientConfig;
   readonly maxJsonBytes?: number;
+  /** Decompressed bytes per physical line, excluding CR and LF. Defaults to 8 MiB. */
+  readonly maxLineBytes?: number;
 }
 
 export interface RecordLine {
@@ -91,11 +92,16 @@ export class S3ObjectReader {
   private client: S3Sender | undefined;
   private readonly clientConfig: S3ClientConfig;
   private readonly maxJsonBytes: number;
+  private readonly maxLineBytes: number;
 
   constructor(options: S3ObjectReaderOptions = {}) {
     this.client = options.client;
     this.clientConfig = options.clientConfig ?? {};
     this.maxJsonBytes = options.maxJsonBytes ?? 64 * 1024 * 1024;
+    this.maxLineBytes = options.maxLineBytes ?? 8 * 1024 * 1024;
+    if (!Number.isSafeInteger(this.maxLineBytes) || this.maxLineBytes < 1) {
+      throw new RangeError('maxLineBytes must be a positive integer');
+    }
   }
 
   private s3(): S3Sender {
@@ -161,12 +167,51 @@ export class S3ObjectReader {
     }
   }
 
+  private async *physicalLines(stream: Readable, ref: S3ObjectRef): AsyncGenerator<string> {
+    const parts: Buffer[] = [];
+    let size = 0;
+    let afterCR = false;
+    for await (const chunk of stream) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+      let start = 0;
+      for (let i = 0; i < bytes.length; i += 1) {
+        const byte = bytes[i];
+        if (afterCR && byte === 10) {
+          start = i + 1;
+          afterCR = false;
+          continue;
+        }
+        afterCR = byte === 13;
+        if (!afterCR && byte !== 10) {
+          size += 1;
+          if (size > this.maxLineBytes) {
+            throw new ParseError(
+              `${objectUri(ref)}: line exceeds maxLineBytes (${this.maxLineBytes})`,
+            );
+          }
+          continue;
+        }
+        if (parts.length === 0) {
+          yield bytes.toString('utf8', start, i);
+        } else {
+          parts.push(bytes.subarray(start, i));
+          yield Buffer.concat(parts, size).toString('utf8');
+          parts.length = 0;
+        }
+        size = 0;
+        start = i + 1;
+      }
+      if (start < bytes.length) parts.push(bytes.subarray(start));
+    }
+    if (size > 0) yield Buffer.concat(parts, size).toString('utf8');
+  }
+
   private async *lineOriented(
     stream: Readable,
     recordFormat: Exclude<RecordFormat, 'json_array'>,
     ref: S3ObjectRef,
   ): AsyncGenerator<RecordLine> {
-    const reader = createInterface({ input: stream, crlfDelay: Infinity });
+    const reader = this.physicalLines(stream, ref);
     let recordNumber = 0;
     let lineNumber = 0;
     let csvHeader: string[] | undefined;
@@ -179,7 +224,7 @@ export class S3ObjectReader {
 
       if (recordFormat === 'lines') {
         recordNumber += 1;
-        yield { recordNumber, line: raw.replace(/\r$/, '') };
+        yield { recordNumber, line: raw };
         continue;
       }
 

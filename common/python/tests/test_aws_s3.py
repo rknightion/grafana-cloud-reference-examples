@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 
 import pytest
@@ -116,6 +117,23 @@ class TestCsv:
 
 
 class TestStreaming:
+    def test_default_line_limit_counts_bytes_after_gzip(self) -> None:
+        payload = b"x" * (8 * 1024 * 1024 - 1) + "é".encode()
+        with pytest.raises(ParseError, match="max_line_bytes"):
+            read(payload, "a.log.gz", gzipped=True)
+
+    def test_line_limit_applies_before_reading_the_gzip_trailer(self) -> None:
+        payload = gzip.compress(b"x" * 200_000)[:-8]
+        reader = S3ObjectReader(client=FakeS3Client(payload), max_line_bytes=100)
+        with pytest.raises(ParseError, match="max_line_bytes"):
+            list(reader.lines(S3ObjectRef("b", "a.log.gz")))
+
+    def test_line_limit_resets_for_each_record(self) -> None:
+        lines = [f"é{i:04}" for i in range(5000)]
+        client = FakeS3Client("\r\n".join(lines).encode(), gzipped=True)
+        reader = S3ObjectReader(client=client, max_line_bytes=6)
+        assert list(reader.lines(S3ObjectRef("b", "a.log.gz"))) == list(enumerate(lines, 1))
+
     def test_passes_the_version_id_through_to_s3(self) -> None:
         client = FakeS3Client(b"a\n")
         reader = S3ObjectReader(client=client)
