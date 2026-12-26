@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from threading import Lock
+from typing import Any
 
 from docdb_connection_attribution.audit import OVERLAP_MS, ingest, parse_event
 from docdb_connection_attribution.store import AttributionStore
@@ -78,3 +80,46 @@ def test_an_interrupted_read_resumes_the_same_window(ddb: FakeDynamoDB) -> None:
     assert logs.calls[0]["endTime"] == saved.resume_end_ms
     assert store.lookup([("i1", "192.0.2.10:2")]) == {("i1", "192.0.2.10:2"): "u2"}
     assert store.load_checkpoint().resume_token is None
+
+
+def test_slow_audit_writes_leave_time_to_resume_without_losing_mappings() -> None:
+    class SlowDynamoDB(FakeDynamoDB):
+        remaining_ms = 60_000
+        lock = Lock()
+
+        def put_item(self, **kw: Any) -> None:
+            with self.lock:
+                # Charge elapsed time at the network boundary without a wall-clock sleep.
+                self.remaining_ms -= 12_000 if "ConditionExpression" in kw else 1_000
+                super().put_item(**kw)
+
+    ddb = SlowDynamoDB()
+    store = _store(ddb)
+    first_page = {("i1", f"192.0.2.10:{port}"): f"u{port}" for port in range(5000, 5004)}
+    last_key = ("i1", "192.0.2.10:6000")
+    pages = [
+        [auth_event(*key, user, 2) for key, user in first_page.items()],
+        [auth_event("i1", "192.0.2.10:5000", "older", 1), auth_event(*last_key, "last", 3)],
+    ]
+    logs = FakeLogs(pages)
+
+    def run() -> bool:
+        return ingest(
+            logs,
+            store,
+            "g",
+            backfill_minutes=60,
+            time_left_ms=lambda: ddb.remaining_ms,
+            reserve_ms=20_000,
+            now_ms=lambda: NOW,
+        ).complete
+
+    assert not run(), "audit ran past the reserve instead of saving a resume token"
+    assert 0 < ddb.remaining_ms < 20_000
+    assert store.load_checkpoint().resume_token == "1"
+    assert store.lookup([*first_page, last_key]) == first_page
+
+    ddb.remaining_ms = 60_000
+    assert run()
+    assert store.load_checkpoint().resume_token is None
+    assert store.lookup([*first_page, last_key]) == first_page | {last_key: "last"}
