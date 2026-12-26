@@ -29,7 +29,8 @@ MANIFEST.json           version, runtime, and the sha256 of lambda.zip
 LICENSE
 ```
 
-Pick **one** of `terraform/` or `cloudformation/`. They deploy the same thing.
+Pick **one** of `terraform/` or `cloudformation/`. Both deploy the log shipper, but upload the
+function code and wire S3 events differently.
 
 ## What you need before you start
 
@@ -82,12 +83,15 @@ terraform apply
 ```
 
 There is no backend block, on purpose. Add your own `backend.tf`, or run with local state while you
-are trying it out.
+are trying it out. Terraform uploads `lambda.zip` and manages the direct S3 notification by
+default. If you manage other notifications on the same bucket, set
+`manage_bucket_notification = false` and add the trigger through your existing bucket
+configuration instead.
 
 ### CloudFormation
 
-CloudFormation cannot upload function code from your machine, so put `lambda.zip` in an S3 bucket
-first. That is the only real difference between the two paths.
+Upload `lambda.zip` to S3 before deploying. CloudFormation does not change the source bucket's
+notification configuration.
 
 ```bash
 aws s3 cp lambda.zip s3://my-artifacts/generic-s3/lambda.zip
@@ -105,10 +109,17 @@ aws cloudformation deploy \
       LambdaCodeS3Key=generic-s3/lambda.zip
 ```
 
-If the bucket already has a notification configuration you care about, set
-`manage_bucket_notification = false` (Terraform) or `EventWiring=Manual` (CloudFormation) and wire
-it yourself - the S3 API replaces the **whole** notification configuration on every write. The
-CloudFormation stack outputs a `ManualSubscriptionCommand` that merges rather than replaces.
+After the stack deploys, open its **Outputs** and finish wiring the source bucket before testing:
+
+- **`EventWiring=EventBridge` (default):** the stack creates the rule, but S3 sends it no events
+  until EventBridge is enabled on the source bucket. If needed, run the `EventBridgePrerequisite`
+  output command once to enable it while keeping existing notifications. Allow a few minutes
+  for the setting to take effect before testing.
+- **`EventWiring=Manual`:** run the `ManualSubscriptionCommand` output once to add a direct S3
+  notification to the queue. This mode does not use EventBridge.
+
+Both commands need `jq` and merge into the existing notification configuration. Do not replace
+it with a partial configuration: the S3 API replaces the whole configuration on every write.
 
 ## Check it worked
 
@@ -187,9 +198,17 @@ SQS requests per notification.
 
 ## Troubleshooting
 
-**Nothing arrives in Loki, and the function never runs.** The bucket notification is not wired.
-Check with `aws s3api get-bucket-notification-configuration --bucket acme-logs`. If it is empty,
-something else overwrote it - the S3 API replaces the whole configuration on every write.
+**Nothing arrives in Loki, and the function never runs.** Run
+`aws s3api get-bucket-notification-configuration --bucket acme-logs`, then check your wiring mode:
+
+- **CloudFormation EventBridge:** look for `EventBridgeConfiguration`. If it is missing, follow
+  `EventBridgePrerequisite`, wait, and upload a new object. If present, check that the rule is
+  enabled and the key matches the configured prefix.
+- **CloudFormation Manual:** look for the stack's queue in `QueueConfigurations`. If it is
+  missing, follow `ManualSubscriptionCommand` to add it.
+- **Terraform:** check for the queue notification (or Lambda notification if `use_sqs = false`). If
+  it is missing, reapply Terraform or restore the trigger in your own bucket configuration if
+  Terraform does not manage it.
 
 **`401` in the function logs.**
 
