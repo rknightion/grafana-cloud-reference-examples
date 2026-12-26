@@ -888,3 +888,34 @@ class TestReleaseLockfiles:
         )
         assert not report.ok
         assert "package-lock.json" in report.failures[0]
+
+
+def _tf_variable_body(tf_path: Path, name: str) -> str:
+    text = tf_path.read_text(encoding="utf-8")
+    for match in conformance._TF_VARIABLE_BLOCK.finditer(text):
+        if match.group("name") == name:
+            return match.group("body")
+    raise AssertionError(f'variable "{name}" not found in {tf_path}')
+
+
+class TestDocDbTerraformAndCloudFormationGuards:
+    def test_timeout_minimum_exceeds_handler_twelve_second_reserve(self) -> None:
+        docdb_dir = REPO_ROOT / "examples" / "docdb-connection-attribution"
+
+        tf_body = _tf_variable_body(docdb_dir / "terraform" / "variables.tf", "timeout_seconds")
+        match = re.search(
+            r"condition\s*=\s*var\.timeout_seconds\s*>=\s*(\d+)\s*&&\s*var\.timeout_seconds\s*<=\s*(\d+)",
+            tf_body,
+        )
+        assert match is not None, "timeout_seconds validation bounds not found"
+        tf_min, tf_max = int(match.group(1)), int(match.group(2))
+        assert tf_min >= 13, f"Terraform timeout_seconds minimum {tf_min}s cannot pass 12s reserve"
+        assert tf_max == 900
+
+        template = conformance.load_yaml(docdb_dir / "cloudformation" / "template.yaml", cfn=True)
+        cfn_param = template["Parameters"]["TimeoutSeconds"]
+        assert cfn_param["MinValue"] >= 13, (
+            f"CFN TimeoutSeconds MinValue {cfn_param['MinValue']}s cannot pass 12s reserve"
+        )
+        assert cfn_param["MaxValue"] == 900
+        assert cfn_param["MinValue"] <= cfn_param["Default"] <= cfn_param["MaxValue"]

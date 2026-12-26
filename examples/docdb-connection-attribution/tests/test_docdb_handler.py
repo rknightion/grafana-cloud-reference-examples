@@ -228,12 +228,14 @@ def test_slow_members_do_not_delay_healthy_export(
     assert "checkpoint" in ddb.items
 
 
-@pytest.mark.parametrize(
-    "remaining_ms, should_poll",
-    [pytest.param(400, False, id="at-reserve"), pytest.param(5_000, True, id="enough-time")],
-)
-def test_export_after_audit_at_polling_reserve(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remaining_ms: int, should_poll: bool
+def _run_after_audit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    remaining_ms: int,
+    should_poll: bool,
+    reserve_ms: int | None = None,
+    export_timeout_s: float | None = None,
 ) -> None:
     class Context:
         aws_request_id = "test"
@@ -294,8 +296,10 @@ def test_export_after_audit_at_polling_reserve(
         "secretsmanager": _Secrets(),
     }
     with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
-        monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400)
-        monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.3)
+        if reserve_ms is not None:
+            monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", reserve_ms)
+        if export_timeout_s is not None:
+            monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", export_timeout_s)
         if should_poll:
             summary = handler.lambda_handler({}, context)
             assert summary["connections"] == 1
@@ -319,3 +323,30 @@ def test_export_after_audit_at_polling_reserve(
     if should_poll:
         expected |= {"docdb.connections.open": [1], "docdb.user.role": [1]}
     assert metrics == expected
+
+
+@pytest.mark.parametrize(
+    "remaining_ms, should_poll",
+    [pytest.param(400, False, id="at-reserve"), pytest.param(5_000, True, id="enough-time")],
+)
+def test_export_after_audit_at_polling_reserve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remaining_ms: int, should_poll: bool
+) -> None:
+    _run_after_audit(
+        monkeypatch,
+        tmp_path,
+        remaining_ms=remaining_ms,
+        should_poll=should_poll,
+        reserve_ms=400,
+        export_timeout_s=0.3,
+    )
+
+
+@pytest.mark.parametrize(
+    ("remaining_ms", "should_poll"),
+    [pytest.param(12_000, False, id="12s"), pytest.param(13_000, True, id="13s")],
+)
+def test_twelve_second_timeout_cannot_poll_without_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remaining_ms: int, should_poll: bool
+) -> None:
+    _run_after_audit(monkeypatch, tmp_path, remaining_ms=remaining_ms, should_poll=should_poll)
