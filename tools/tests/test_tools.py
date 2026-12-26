@@ -436,10 +436,46 @@ class TestReadmeContract:
     def _example(self, tmp_path: Path, readme: str, outputs: str = "") -> Path:
         example = tmp_path / "an-example"
         (example / "terraform").mkdir(parents=True)
+        (example / "terraform" / "main.tf").write_text("", encoding="utf-8")
         (example / "README.md").write_text(readme, encoding="utf-8")
         if outputs:
             (example / "terraform" / "outputs.tf").write_text(outputs, encoding="utf-8")
         return example
+
+    @staticmethod
+    def _packaged_example(tmp_path: Path, readme: str) -> tuple[Path, dict[str, Any]]:
+        example = tmp_path / "an-example"
+        for sub, name, content in (
+            ("terraform", "main.tf", ""),
+            ("terraform", "terraform.tfvars", "secret = 1\n"),
+            ("terraform", ".terraform.lock.hcl", ""),
+            ("cloudformation", "template.yaml", "Resources: {}\n"),
+            ("cloudformation", "parameters.example.json", "[]\n"),
+            ("cloudformation", "extra.yaml", "Resources: {}\n"),
+            ("dashboards", "overview.json", "{}\n"),
+            ("dashboards", "notes.md", "notes\n"),
+            ("src/app", "handler.py", "def lambda_handler(e, c): pass\n"),
+            ("dev", "loadgen.py", "print('load')\n"),
+            ("tests", "test_handler.py", "def test_ok(): pass\n"),
+            ("fixtures", "sample.log", "line\n"),
+            ("screenshots", "view.png", "png\n"),
+        ):
+            target = example / sub / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        for root_file in ("example.yaml", "pyproject.toml", "CHANGELOG.md"):
+            (example / root_file).write_text("", encoding="utf-8")
+        (example / "README.md").write_text(readme, encoding="utf-8")
+        manifest: dict[str, Any] = {
+            "name": "an-example",
+            "status": "alpha",
+            "deliverable": "lambda-zip",
+            "iac": {
+                "terraform": "terraform",
+                "cloudformation": "cloudformation/template.yaml",
+            },
+        }
+        return example, manifest
 
     def test_the_full_heading_set_passes(self, tmp_path: Path) -> None:
         report = conformance.Report()
@@ -528,6 +564,59 @@ class TestReadmeContract:
             {"status": "alpha"},
             report,
         )
+        assert report.ok, report.failures
+
+    @pytest.mark.parametrize(
+        ("link", "expected_path"),
+        [
+            ("](src/app/handler.py)", "src/app/handler.py"),
+            ("](./dev/loadgen.py)", "dev/loadgen.py"),
+            ("](tests/test_handler.py)", "tests/test_handler.py"),
+            ("](fixtures/sample.log)", "fixtures/sample.log"),
+            ("](screenshots/view.png)", "screenshots/view.png"),
+            ("](terraform/terraform.tfvars)", "terraform/terraform.tfvars"),
+            ("](terraform/.terraform.lock.hcl)", "terraform/.terraform.lock.hcl"),
+            ("](dashboards/notes.md)", "dashboards/notes.md"),
+            ("](cloudformation/extra.yaml)", "cloudformation/extra.yaml"),
+            ("](example.yaml)", "example.yaml"),
+            ("](terraform/does-not-exist.tf)", "terraform/does-not-exist.tf"),
+        ],
+    )
+    def test_relative_link_to_unshipped_file_fails(
+        self, tmp_path: Path, link: str, expected_path: str
+    ) -> None:
+        """Relative links to repo-only or excluded files are dead in the release zip."""
+        report = conformance.Report()
+        example, manifest = self._packaged_example(
+            tmp_path, f"# Title\n\n{self.HEADINGS}\n\n[x{link}\n"
+        )
+        conformance.check_readme(example, manifest, report)
+        assert not report.ok
+        assert any(expected_path in failure for failure in report.failures)
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "](./terraform/)",
+            "](terraform/main.tf)",
+            "](terraform/lambda.zip)",
+            "](lambda.zip)",
+            "](LICENSE)",
+            "](MANIFEST.json)",
+            "](cloudformation/template.yaml)",
+            "](cloudformation/parameters.example.json)",
+            "](dashboards/)",
+            "](dashboards/overview.json#L1)",
+            "](#what-you-need-before-you-start)",
+            "](https://example.com/docs)",
+        ],
+    )
+    def test_relative_links_to_packaged_files_pass(self, tmp_path: Path, link: str) -> None:
+        report = conformance.Report()
+        example, manifest = self._packaged_example(
+            tmp_path, f"# Title\n\n{self.HEADINGS}\n\n[x{link}\n"
+        )
+        conformance.check_readme(example, manifest, report)
         assert report.ok, report.failures
 
     def test_a_planned_example_is_not_exempt_from_the_link_rule(self, tmp_path: Path) -> None:
@@ -1021,3 +1110,63 @@ class TestRuntimeAndArchitectureAgreement:
         conformance.check_runtime_agreement(example_dir, manifest, rules, report)
         assert not report.ok
         assert any("architecture" in f.lower() for f in report.failures)
+
+
+class TestPackagedBundlePaths:
+    def test_packaged_bundle_paths_matches_built_archive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The conformance path index must match what `package_example.package` ships."""
+        modules_dir = tmp_path / "common-modules"
+        (modules_dir / "demo-mod").mkdir(parents=True)
+        (modules_dir / "demo-mod" / "main.tf").write_text("", encoding="utf-8")
+        (modules_dir / "demo-mod" / ".terraform.lock.hcl").write_text("", encoding="utf-8")
+
+        example_dir = tmp_path / "an-example"
+        for sub, name, content in (
+            ("src/an_example", "handler.py", "def lambda_handler(e, c): return {}\n"),
+            ("dev", "loadgen.py", "print('x')\n"),
+            (
+                "terraform",
+                "main.tf",
+                'module "demo" {\n  source = "../../../common/terraform/modules/demo-mod"\n}\n',
+            ),
+            ("terraform", "terraform.tfvars", "secret = 1\n"),
+            ("terraform", ".terraform.lock.hcl", ""),
+            ("cloudformation", "template.yaml", "Resources: {}\n"),
+            ("cloudformation", "parameters.example.json", "[]\n"),
+            ("cloudformation", "extra.yaml", "Resources: {}\n"),
+            ("dashboards", "overview.json", "{}\n"),
+            ("dashboards", "notes.md", "notes\n"),
+        ):
+            target = example_dir / sub / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+        (example_dir / "README.md").write_text("# Example\n", encoding="utf-8")
+        (example_dir / "pyproject.toml").write_text(
+            '[project]\nname = "an-example"\nversion = "0.1.0"\n', encoding="utf-8"
+        )
+        manifest: dict[str, Any] = {
+            "name": "an-example",
+            "status": "alpha",
+            "deliverable": "lambda-zip",
+            "runtime": {"identifier": "python3.15", "architecture": "arm64"},
+            "lambda": {"handler": "an_example.handler.lambda_handler", "package_root": "src"},
+            "iac": {"terraform": "terraform", "cloudformation": "cloudformation/template.yaml"},
+        }
+
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
+        monkeypatch.setattr(packager, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(packager, "_install_third_party", lambda _ex, _dir: None)
+        monkeypatch.setattr(packager, "COMMON_TF_MODULES", modules_dir)
+
+        archive = packager.package(packager.Example(example_dir, manifest), tmp_path / "dist")
+        prefix = "an-example-0.1.0/"
+        with zipfile.ZipFile(archive) as handle:
+            actual = {name.removeprefix(prefix).rstrip("/") for name in handle.namelist()}
+
+        expected = packager.packaged_bundle_paths(
+            example_dir, manifest, common_tf_modules=modules_dir
+        ) - {"."}
+        assert actual == expected
