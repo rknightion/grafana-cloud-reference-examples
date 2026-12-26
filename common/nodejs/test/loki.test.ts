@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gunzipSync } from 'node:zlib';
 
 import type { LokiConfig } from '../src/config.js';
@@ -241,6 +241,78 @@ describe('push', () => {
     expect(recorded[0]?.init.headers['authorization']).not.toBe(
       recorded[1]?.init.headers['authorization'],
     );
+  });
+
+  describe('safe retry diagnostics', () => {
+    const marker = 'fixture message text';
+    const retryable = { failure_class: 'retryable', attempt: 1 };
+
+    it.each([
+      {
+        kind: 'HTTP retry',
+        script: [{ status: 429, headers: { 'retry-after': '17' }, body: marker }],
+        attempts: 1,
+        error: RetryableError,
+        warning: { ...retryable, status: 429 },
+      },
+      {
+        kind: 'transport retry',
+        script: [new Error(marker)],
+        attempts: 1,
+        error: RetryableError,
+        warning: retryable,
+      },
+      {
+        kind: 'credential refresh',
+        script: Array.from({ length: 2 }, () => ({ status: 401, headers: {}, body: marker })),
+        attempts: 2,
+        error: PermanentError,
+        warning: { ...retryable, status: 401 },
+      },
+      {
+        kind: 'permanent rejection',
+        script: [{ status: 400, headers: {}, body: marker }],
+        attempts: 1,
+        error: PermanentError,
+        warning: undefined,
+      },
+    ])('keeps $kind diagnostics bounded', async ({ script, attempts, error, warning }) => {
+      const { fetchImpl, recorded } = scriptedFetch([...script]);
+      const client = new LokiClient(config({ maxRetries: attempts }), () => 'glc_fake', fetchImpl);
+      const lines: string[] = [];
+      const output = vi
+        .spyOn(process.stdout, 'write')
+        .mockImplementation((chunk: string | Uint8Array) => {
+          lines.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+          return true;
+        });
+      let failure: unknown;
+      try {
+        failure = await client
+          .push([[LABELS, [entry(marker, undefined, 1n)]]])
+          .catch((cause: unknown) => cause);
+      } finally {
+        output.mockRestore();
+      }
+
+      expect(failure).toBeInstanceOf(error);
+      expect(recorded).toHaveLength(attempts);
+      expect(lines.join('')).not.toContain(marker);
+      expect(String(failure)).not.toContain(marker);
+      expect(Buffer.byteLength(String(failure))).toBeLessThanOrEqual(256);
+      if (warning === undefined) {
+        expect(lines).toEqual([]);
+      } else {
+        expect(lines).toHaveLength(1);
+        const { level, logger, message, timestamp_ms, ...fields } = JSON.parse(
+          lines[0] ?? '',
+        ) as Record<string, unknown>;
+        expect({ level, logger }).toEqual({ level: 'WARNING', logger: 'loki' });
+        expect(typeof message).toBe('string');
+        expect(typeof timestamp_ms).toBe('number');
+        expect(fields).toEqual(warning);
+      }
+    });
   });
 
   it('rejects a banned label before making any request', async () => {
