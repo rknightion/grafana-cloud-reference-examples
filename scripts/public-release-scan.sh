@@ -52,7 +52,7 @@ failed=0
 declare -a RG_ARGS=(
   --hidden
   --no-ignore
-  --glob '!.git/**'
+  --glob '!.git' # Git metadata is a file in linked worktrees.
   --glob '!**/dist/**'
   --glob '!**/build/**'
   --glob '!**/node_modules/**'
@@ -68,10 +68,14 @@ declare -a RG_ARGS=(
   --glob "!${self}"
 )
 
+if ! history_list=$(git rev-list --all); then
+  echo "public-release scan: could not enumerate reachable Git history" >&2
+  exit 2
+fi
 history_revisions=()
-while IFS= read -r revision; do
+while IFS= read -r revision && [[ -n $revision ]]; do
   history_revisions+=("$revision")
-done < <(git rev-list --all)
+done <<<"$history_list"
 
 # Runs a search and writes its matches to stdout. A no-match status of 1 is a
 # clean result; anything above 1 means the search itself broke, which must abort
@@ -282,6 +286,53 @@ fi
 
 scan_regex "a private IPv4 endpoint" \
   "https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)"
+
+filter_home_path_hits() {
+  local aem='examples/adobe-aem/fixtures/author_aemerror.log'
+  local legacy='backlog/docs/doc-0001 - Agent-fan-out-protocol-canonical.md'
+  local aem_line="^(\./|[0-9a-f]+:)(${aem//./\\.}):[0-9]+:"
+  local legacy_line="^([0-9a-f]+:)(${legacy//./\\.}):[0-9]+:"
+  local hit fingerprint
+  while IFS= read -r hit; do
+    if [[ $hit =~ $aem_line || $hit =~ $legacy_line ]]; then
+      # Fingerprint the complete line, without its search prefix or newline.
+      fingerprint=$(printf '%s' "${hit:${#BASH_REMATCH[0]}}" | git hash-object --stdin) || return 2
+      case "${BASH_REMATCH[2]}:$fingerprint" in
+        # The URL and two repository paths in the AEM fixture, not local paths.
+        "$aem:eb6033189d205cf138112373d62fb7fbb1e1bf8a" | \
+          "$aem:549b135bd831b5b63c2408e8cc714ed08d6d56ed" | \
+          "$aem:ced6b89cc8fd0b9b9e8cedcb03677d6a54514e83") continue ;;
+        # One line in the retired backlog document, in history only.
+        "$legacy:7f5f115416bad863405147e7d20956d561d45a8d") continue ;;
+      esac
+    fi
+    printf '%s\n' "$hit"
+  done <<<"$1"
+}
+
+scan_home_paths() {
+  local pattern='/(Users|home)/'
+  local hits
+  hits=$(search_or_die rg --no-config "${RG_ARGS[@]}" --color=never --case-sensitive -n -- "$pattern" .)
+  hits=$(filter_home_path_hits "$hits")
+  if [[ -n $hits ]]; then
+    printf '%s\n' "$hits"
+    echo "public-release scan: found an absolute home path in the working tree" >&2
+    failed=1
+  fi
+  if ((${#history_revisions[@]} > 0)); then
+    hits=$(search_or_die git grep -I --no-color --no-column -n -E -- "$pattern" "${history_revisions[@]}" \
+      -- . ":(exclude)${self}")
+    hits=$(filter_home_path_hits "$hits")
+    if [[ -n $hits ]]; then
+      printf '%s\n' "$hits"
+      echo "public-release scan: found an absolute home path in reachable Git history" >&2
+      failed=1
+    fi
+  fi
+}
+
+scan_home_paths
 
 # Matches every candidate, then drops the lines that only contain a documented
 # placeholder. A negative lookahead would be the obvious way to write this, and
