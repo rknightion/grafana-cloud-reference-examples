@@ -617,6 +617,88 @@ class TestEventBridgePrerequisiteGuides:
         assert reported == missing, "EventBridgePrerequisite guide violations did not match"
 
 
+class TestS3CloudFormationGuardrails:
+    @staticmethod
+    def _template(example: str) -> dict[str, Any]:
+        path = REPO_ROOT / "examples" / example / "cloudformation" / "template.yaml"
+        return conformance.load_yaml(path, cfn=True)
+
+    def test_aem_default_visibility_is_six_times_function_timeout(self) -> None:
+        template = self._template("adobe-aem")
+        resources = template["Resources"]
+        timeout = resources["Function"]["Properties"]["Timeout"]["Ref"]
+        visibility = resources["NotificationQueue"]["Properties"]["VisibilityTimeout"]["Ref"]
+        parameters = template["Parameters"]
+        assert parameters[visibility]["Default"] == 6 * parameters[timeout]["Default"], (
+            "AEM queue visibility must default to six times the function timeout"
+        )
+
+    @pytest.mark.parametrize("example", ["adobe-aem", "generic-s3"])
+    @pytest.mark.parametrize(
+        ("metric", "expected"),
+        [
+            (
+                "Throttles",
+                {
+                    "Namespace": "AWS/Lambda",
+                    "Statistic": "Sum",
+                    "EvaluationPeriods": 1,
+                    "Threshold": 1,
+                    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+                    "Dimensions": [{"Name": "FunctionName", "Value": {"Ref": "Function"}}],
+                },
+            ),
+            (
+                "ApproximateAgeOfOldestMessage",
+                {
+                    "Namespace": "AWS/SQS",
+                    "Statistic": "Maximum",
+                    "EvaluationPeriods": 2,
+                    "Threshold": 3600,
+                    "ComparisonOperator": "GreaterThanThreshold",
+                    "Dimensions": [
+                        {
+                            "Name": "QueueName",
+                            "Value": {"Fn::GetAtt": ["NotificationQueue", "QueueName"]},
+                        }
+                    ],
+                },
+            ),
+        ],
+    )
+    def test_alarms_match_terraform_and_keep_sns_opt_in(
+        self, example: str, metric: str, expected: dict[str, Any]
+    ) -> None:
+        template = self._template(example)
+        alarms = [
+            resource
+            for resource in template["Resources"].values()
+            if resource["Type"] == "AWS::CloudWatch::Alarm"
+            and resource["Properties"]["MetricName"] == metric
+        ]
+        assert len(alarms) == 1, f"{example} must define one {metric} alarm"
+        [alarm] = alarms
+        assert "Condition" not in alarm, "The alarm must exist even without an SNS topic"
+        assert template["Parameters"]["AlarmTopicArn"]["Default"] == ""
+        assert template["Conditions"]["HasAlarmTopic"] == {
+            "Fn::Not": [{"Fn::Equals": [{"Ref": "AlarmTopicArn"}, ""]}]
+        }
+        notification = {
+            "Fn::If": ["HasAlarmTopic", [{"Ref": "AlarmTopicArn"}], {"Ref": "AWS::NoValue"}]
+        }
+        expected_properties = {
+            **expected,
+            "Period": 300,
+            "TreatMissingData": "notBreaching",
+            "AlarmActions": notification,
+            "OKActions": notification,
+        }
+        properties = alarm["Properties"]
+        assert {key: properties.get(key) for key in expected_properties} == expected_properties
+        periods = properties["EvaluationPeriods"]
+        assert properties.get("DatapointsToAlarm", periods) == periods
+
+
 class TestQuickStartContract:
     @pytest.mark.parametrize("example", ["generic-s3", "adobe-aem"])
     def test_starter_inputs_match_verification(self, example: str) -> None:
