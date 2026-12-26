@@ -269,11 +269,11 @@ export class LokiClient {
           return lineCount;
         }
         lastError = await this.classify(response, attempt);
-      } catch (cause) {
+      } catch {
         // An aborted fetch and a DNS failure both land here, and both are worth
         // retrying.
-        lastError = new RetryableError(`Loki transport error: ${String(cause)}`);
-        LOG.warning('loki push transport failure', { attempt, cause: String(cause) });
+        lastError = new RetryableError('Loki transport error');
+        LOG.warning('loki push transport failure', { failure_class: 'retryable', attempt });
       }
 
       if (lastError instanceof PermanentError) throw lastError;
@@ -288,36 +288,33 @@ export class LokiClient {
   }
 
   private async classify(response: Response, attempt: number): Promise<Error> {
-    const detail = (await response.text().catch(() => '<body unavailable>')).slice(0, 512);
+    // Drain the body so the connection can be reused. Do not buffer or decode
+    // it: Loki can echo submitted data in an error response.
+    await response.body?.pipeTo(new WritableStream()).catch(() => undefined);
     const status = response.status;
+    const reason = `Loki HTTP ${status}`;
 
     if (RETRYABLE_STATUSES.has(status)) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
-      LOG.warning('loki push rejected, will retry', {
-        status,
-        attempt,
-        retry_after_seconds: retryAfter,
-        detail,
-      });
-      return new RetryableError(`Loki ${status}: ${detail}`, retryAfter);
+      LOG.warning('loki push rejected', { failure_class: 'retryable', status, attempt });
+      return new RetryableError(reason, retryAfter);
     }
 
     if (status === 401 || status === 403) {
       // Retry once with a freshly fetched token, in case of rotation, then give
       // up: a wrong scope on the access policy never recovers.
       if (attempt === 1) {
-        LOG.warning('loki push unauthorised, refreshing credential', { status });
+        LOG.warning('loki push unauthorised', { failure_class: 'retryable', status, attempt });
         this.authorization = undefined;
-        return new RetryableError(`Loki ${status}: ${detail}`);
+        return new RetryableError(reason);
       }
       return new PermanentError(
-        `Loki ${status}: ${detail}. Check the tenant id and that the Cloud Access ` +
-          `Policy token carries the logs:write scope.`,
+        `${reason}. Check the tenant id and that the Cloud Access Policy token carries the logs:write scope.`,
         status,
       );
     }
 
-    return new PermanentError(`Loki ${status}: ${detail}`, status);
+    return new PermanentError(reason, status);
   }
 
   /**
