@@ -47,8 +47,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
-      contents: write # create the release commit, tag and GitHub Release
-      pull-requests: write # open and update the release PRs
+      contents: read
       id-token: write # exchanged for a tailnet identity and an OpenBao token
     outputs:
       tags: ${{ steps.plan.outputs.tags }}
