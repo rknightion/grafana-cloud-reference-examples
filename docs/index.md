@@ -71,6 +71,10 @@ just check     # the whole gate: fmt, lint, test, IaC validate, conformance
 just package generic-s3
 ```
 
+Run `just setup` before `just check`: the gate validates Terraform modules using the providers
+already initialised by setup. To initialise and validate the modules on their own, run
+`just tf-validate`.
+
 Read [Adding an example](adding-an-example.md) before creating a new one, and
 [Architecture](architecture.md) before changing the packaging, release or conformance machinery.
 

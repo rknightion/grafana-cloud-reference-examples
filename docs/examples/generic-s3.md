@@ -171,6 +171,17 @@ to the function's `Environment.Variables` in the CloudFormation template.
 | `LOG_LEVEL` | `INFO` | The function's own logging, not the data being shipped. |
 | `LOG_DEBUG_SAMPLE_RATE` | `0` | Fraction of invocations, 0 to 1, that log at DEBUG whatever `LOG_LEVEL` says. `0.05` gives DEBUG detail to diagnose with while paying for it on one invocation in twenty. |
 
+### S3 line size limit
+
+For text, JSON Lines and CSV, each physical line is limited to 8388608 decompressed bytes,
+excluding CR and LF. JSON arrays use the separate whole-document limit below. Before upgrading,
+check that your input lines fit: an oversized line stops processing the object. Batches already
+sent to Loki remain there, and an SQS retry can send them again.
+
+Change the producer to emit shorter physical lines, or customise the `max_line_bytes` argument
+to `S3ObjectReader` in the example source and rebuild the bundle with `just package generic-s3`.
+The supplied function does not expose this limit as an environment variable or IaC input.
+
 ### Labels, and what deliberately is not one
 
 Streams are labelled `service_name` and `bucket`, plus anything in `LOKI_STATIC_LABELS`, plus
@@ -233,6 +244,9 @@ stamped at ingestion, or ask Grafana support to raise the limit for a one-off ba
 **`429` in the logs, and things are slow.** You are hitting your tenant's rate limit. Set
 `reserved_concurrency` to a real number (start with 10) so the fan-out is bounded.
 
+**`line exceeds max_line_bytes` in the function logs.** An input line exceeds the reader's limit.
+See the [S3 line size limit](#s3-line-size-limit) for how to change the input or the limit.
+
 **The query returns nothing but the function says it shipped lines.** Almost always the
 `{}`-versus-`|` mistake above. Try the bare `{service_name="..."}` selector with no pipeline at
 all, over *Last 6 hours*.
@@ -242,8 +256,8 @@ after applying, re-apply so the policy follows.
 
 ## Limitations
 
-- A single JSON array is read whole, bounded at 64 MB. Loki wants JSON Lines; a streaming array
-  parser needs a dependency the core deliberately does not have.
+- A single JSON array is read whole, bounded at 67108864 bytes. Loki wants JSON Lines; a streaming
+  array parser needs a dependency the core deliberately does not have.
 - `.zip` and `.bz2` are not handled. Zip needs random access, which a streaming read cannot give.
 - One Loki tenant per deployed function. Two tenants means two deployments.
 - Objects are never deleted or moved after processing.
