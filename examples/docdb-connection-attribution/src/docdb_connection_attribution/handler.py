@@ -19,7 +19,15 @@ from pymongo.errors import PyMongoError
 from grafana_cloud_common import ConfigError, configure, get_logger, sample_debug
 from grafana_cloud_common.aws import CredentialProvider, LambdaContext
 
-from .attribution import ACTIVE, UNATTRIBUTED, SeriesKey, UserRole, group_connections, user_roles
+from .attribution import (
+    ACTIVE,
+    UNATTRIBUTED,
+    SeriesKey,
+    UserRole,
+    attribute,
+    group_connections,
+    user_roles,
+)
 from .audit import LogsSender, ingest
 from .config import Config
 from .docdb import (
@@ -31,7 +39,7 @@ from .docdb import (
     poll_instances,
 )
 from .export import export_snapshot
-from .store import AttributionStore, DynamoDBSender
+from .store import AttributionStore, DynamoDBSender, IncompleteLookupError
 
 configure()
 _LOG = get_logger(__name__)
@@ -90,9 +98,33 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
     for instance, cause in failures.items():
         _LOG.error("could not list connections", instance=instance, cause=cause)
 
+    lookup_deadline = (
+        monotonic() + context.get_remaining_time_in_millis() / 1_000 - _EXPORT_TIMEOUT_S
+    )
+    sockets = (
+        (instance, str(c["client"]))
+        for instance, (_, conns) in snapshots.items()
+        for c in conns
+        if c.get("client")
+    )
+    lookup_failure: IncompleteLookupError | None = None
+    try:
+        users = STORE.lookup(sockets, deadline=lookup_deadline)
+    except IncompleteLookupError as exc:
+        lookup_failure = exc
+        users = exc.users
+        _LOG.error("incomplete attribution lookup", unread_keys=len(exc.unread))
+
     counts: Counter[SeriesKey] = Counter()
     for instance, (_, conns) in snapshots.items():
-        users = STORE.lookup((instance, str(c.get("client"))) for c in conns if c.get("client"))
+        if lookup_failure is not None:
+            # An unread key is not an unattributed connection. Keep authoritative live users.
+            conns = [
+                c
+                for c in conns
+                if (instance, str(c.get("client") or "")) not in lookup_failure.unread
+                or attribute(c, None) != UNATTRIBUTED
+            ]
         counts += group_connections(
             instance,
             conns,
@@ -153,4 +185,6 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
     if failed:
         # After exporting what we could: the error alarm should still fire.
         raise RuntimeError(f"could not list connections on {', '.join(failed)}")
+    if lookup_failure is not None:
+        raise lookup_failure
     return summary
