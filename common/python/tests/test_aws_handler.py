@@ -11,8 +11,11 @@ from grafana_cloud_common.aws.handler import (
     parse_event,
     process_messages,
 )
-from grafana_cloud_common.aws.s3 import S3ObjectRef
+from grafana_cloud_common.aws.s3 import S3ObjectReader, S3ObjectRef
 from grafana_cloud_common.errors import PermanentError
+from grafana_cloud_common.log import JsonFormatter
+from grafana_cloud_common.loki import LogEntry, LokiClient
+from grafana_cloud_common.testing import FakeOpener, FakeS3Client, http_error, loki_config
 
 
 def s3_record(key: str, *, bucket: str = "acme-logs", size: int = 42) -> dict[str, Any]:
@@ -167,6 +170,40 @@ class TestProcessMessages:
         assert outcome.objects_processed == 2
         assert outcome.objects_failed == 1
         assert outcome.to_response() == {"batchItemFailures": [{"itemIdentifier": "m-2"}]}
+
+    @pytest.mark.parametrize(
+        ("key", "failure_class", "expected_reason"),
+        [
+            ("bad.log.gz", "permanent", "not a gzip stream"),
+            ("bad.log", "retryable", "Loki HTTP 429"),
+        ],
+    )
+    def test_object_failure_logs_a_safe_redrive_reason(
+        self, caplog: pytest.LogCaptureFixture, key: str, failure_class: str, expected_reason: str
+    ) -> None:
+        # BadGzipFile includes the first two bytes; Loki can echo the submitted line.
+        marker = "XQ"
+        body = (marker + " synthetic line\n").encode() * 1_000
+        reader = S3ObjectReader(client=FakeS3Client(body))
+        opener = FakeOpener([http_error(429, body=body, retry_after="0")])
+        loki = LokiClient(loki_config(max_retries=1), lambda: "fake", opener=opener)
+
+        def ship(ref: S3ObjectRef) -> int:
+            entries = [LogEntry(1, line) for _, line in reader.lines(ref)]
+            return loki.push([({"service_name": "test"}, entries)])
+
+        messages = parse_event({"Records": [sqs_record("m-1", {"Records": [s3_record(key)]})]})
+        assert process_messages(messages, ship).to_response() == {
+            "batchItemFailures": [{"itemIdentifier": "m-1"}]
+        }
+
+        rendered = [JsonFormatter().format(record) for record in caplog.records]
+        (failure,) = [json.loads(line) for line in rendered if '"message":"object failed"' in line]
+        assert failure.get("failure_class") == failure_class
+        assert expected_reason in failure["reason"]
+        assert len(failure["reason"].encode()) <= 256
+        assert failure["uri"] == f"s3://acme-logs/{key}"
+        assert all(marker not in line for line in rendered)
 
     def test_stops_early_and_fails_the_remainder_when_out_of_time(self) -> None:
         """A timeout kill returns no partial-failure response at all, so the whole
