@@ -116,6 +116,11 @@ class TestCsv:
 
 
 class TestStreaming:
+    def test_default_line_limit_counts_bytes_after_gzip(self) -> None:
+        payload = b"x" * (8 * 1024 * 1024 - 1) + "é".encode()
+        with pytest.raises(ParseError, match="max_line_bytes"):
+            read(payload, "a.log.gz", gzipped=True)
+
     def test_passes_the_version_id_through_to_s3(self) -> None:
         client = FakeS3Client(b"a\n")
         reader = S3ObjectReader(client=client)
