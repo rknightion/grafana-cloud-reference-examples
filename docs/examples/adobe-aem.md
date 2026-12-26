@@ -82,7 +82,8 @@ token.
   grow. CloudFormation requires finite retention.
 - An SQS queue in front of the function, plus a dead-letter queue
 - A path for S3 object events to reach the queue, wired as described below
-- CloudWatch alarms on function errors and on dead-letter queue depth
+- CloudWatch alarms on function errors, throttles, the age of the oldest queued message and
+  dead-letter queue depth
 - Read access, **for this function's role only**, to the Secrets Manager secret you created above
 
 It does **not** create the bucket (the role gets `s3:GetObject` on your prefix and nothing else,
@@ -110,6 +111,15 @@ default. If you manage other notifications on the same bucket, set
 configuration instead.
 
 ### CloudFormation
+
+The notification queue defaults to a visibility timeout of 3600 seconds, six times the
+600-second function timeout. If you increase `TimeoutSeconds`, raise
+`QueueVisibilityTimeoutSeconds` too. CloudFormation sets them independently.
+
+The throttle alarm triggers on one or more throttles in five minutes. The queue age alarm
+triggers when the oldest message is over an hour old in two five-minute periods. Set
+`AlarmTopicArn` to receive SNS notifications when alarms fire or return to OK. Leaving it blank
+creates the alarms without SNS notifications.
 
 Upload `lambda.zip` to S3 before deploying. CloudFormation does not change the source bucket's
 notification configuration.
