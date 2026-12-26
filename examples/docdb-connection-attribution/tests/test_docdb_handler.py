@@ -4,9 +4,12 @@ import importlib
 import io
 import json
 import sys
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Timer
 from time import monotonic
+from types import ModuleType
 from typing import Any
 
 import boto3
@@ -17,6 +20,48 @@ from opentelemetry.sdk.metrics.export import Gauge, MetricExportResult, MetricsD
 from pymongo.errors import NetworkTimeout
 
 from grafana_cloud_common import RetryableError
+
+
+@contextmanager
+def _load_handler(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    clients: Mapping[str, object],
+    mongo: type[object],
+    exporter: type[object],
+) -> Generator[ModuleType]:
+    monkeypatch.setattr(boto3, "client", lambda service, **_: clients[service])
+    monkeypatch.setattr(docdb, "MongoClient", mongo)
+    monkeypatch.setattr(docdb.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        docdb.urllib.request, "urlopen", lambda *_, **__: io.BytesIO(b"BEGIN CERTIFICATE")
+    )
+    monkeypatch.setattr(export, "OTLPMetricExporter", exporter)
+    for name, value in {
+        "DOCDB_CLUSTER_ID": "test-cluster",
+        "DOCDB_CREDENTIALS_SECRET_ID": "docdb-test",
+        "ATTRIBUTION_TABLE": "test-table",
+        "GRAFANA_CLOUD_OTLP_ENDPOINT": "https://example.invalid",
+        "GRAFANA_CLOUD_CREDENTIALS_SECRET_ID": "grafana-test",
+        "GRAFANA_CLOUD_TENANT_ID": "123456",
+    }.items():
+        monkeypatch.setenv(name, value)
+    module_name = "docdb_connection_attribution.handler"
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    try:
+        yield importlib.import_module(module_name)
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+class _Secrets:
+    def get_secret_value(self, *, SecretId: str) -> dict[str, str]:  # noqa: N803 - AWS SDK spelling
+        value = (
+            {"username": "test", "password": "fake"}
+            if SecretId == "docdb-test"
+            else {"tenant_id": "123456", "token": "fake"}
+        )
+        return {"SecretString": json.dumps(value)}
 
 
 @pytest.mark.parametrize(
@@ -76,15 +121,6 @@ def test_slow_members_do_not_delay_healthy_export(
                 ]
             }
 
-    class Secrets:
-        def get_secret_value(self, *, SecretId: str) -> dict[str, str]:  # noqa: N803 - AWS SDK spelling
-            value = (
-                {"username": "test", "password": "fake"}
-                if SecretId == "docdb-test"
-                else {"tenant_id": "123456", "token": "fake"}
-            )
-            return {"SecretString": json.dumps(value)}
-
     class Mongo:
         def __init__(self, *, host: str, **_: Any) -> None:
             self.host = host
@@ -132,28 +168,9 @@ def test_slow_members_do_not_delay_healthy_export(
         "logs": FakeLogs([[auth_event(name, "192.0.2.10:5000", "test", 1) for name in healthy]]),
         "dynamodb": ddb,
         "rds": Rds(),
-        "secretsmanager": Secrets(),
+        "secretsmanager": _Secrets(),
     }
-    monkeypatch.setattr(boto3, "client", lambda service, **_: clients[service])
-    monkeypatch.setattr(docdb, "MongoClient", Mongo)
-    monkeypatch.setattr(docdb.tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(
-        docdb.urllib.request, "urlopen", lambda *_, **__: io.BytesIO(b"BEGIN CERTIFICATE")
-    )
-    monkeypatch.setattr(export, "OTLPMetricExporter", Exporter)
-    for name, value in {
-        "DOCDB_CLUSTER_ID": "test-cluster",
-        "DOCDB_CREDENTIALS_SECRET_ID": "docdb-test",
-        "ATTRIBUTION_TABLE": "test-table",
-        "GRAFANA_CLOUD_OTLP_ENDPOINT": "https://example.invalid",
-        "GRAFANA_CLOUD_CREDENTIALS_SECRET_ID": "grafana-test",
-        "GRAFANA_CLOUD_TENANT_ID": "123456",
-    }.items():
-        monkeypatch.setenv(name, value)
-    module_name = "docdb_connection_attribution.handler"
-    monkeypatch.delitem(sys.modules, module_name, raising=False)
-    try:
-        handler = importlib.import_module(module_name)
+    with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
         monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400, raising=False)
         monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.4 if stalled_lookup else 0.1)
         deadline = monotonic() + 1.5
@@ -188,8 +205,6 @@ def test_slow_members_do_not_delay_healthy_export(
             watchdog.join()
             if waiting_on_retry.is_set():
                 assert retry_finished.wait(timeout=3)
-    finally:
-        sys.modules.pop(module_name, None)
 
     assert all(event.is_set() for event in started.values())
     [(exported_at, metrics)] = sent
@@ -211,3 +226,96 @@ def test_slow_members_do_not_delay_healthy_export(
         expected.update({(healthy[0], "direct"): 1, (healthy[0], "<unattributed>"): 1})
     assert points == expected
     assert "checkpoint" in ddb.items
+
+
+@pytest.mark.parametrize(
+    "remaining_ms, should_poll",
+    [pytest.param(400, False, id="at-reserve"), pytest.param(5_000, True, id="enough-time")],
+)
+def test_export_after_audit_at_polling_reserve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remaining_ms: int, should_poll: bool
+) -> None:
+    class Context:
+        aws_request_id = "test"
+        function_name = "test"
+        function_version = "test"
+        memory_limit_in_mb = "128"
+        remaining = 60_000
+
+        def get_remaining_time_in_millis(self) -> int:
+            return self.remaining
+
+    context = Context()
+    sent: list[MetricsData] = []
+    discovered: list[bool] = []
+
+    class DynamoDB(FakeDynamoDB):
+        def put_item(self, **kw: Any) -> None:
+            super().put_item(**kw)
+            if kw["Item"]["pk"]["S"] == "checkpoint":
+                context.remaining = remaining_ms
+
+    class Rds:
+        def describe_db_clusters(self, **_: Any) -> dict[str, Any]:
+            discovered.append(True)
+            return {"DBClusters": [{"DBClusterMembers": [{"DBInstanceIdentifier": "i1"}]}]}
+
+        def describe_db_instances(self, **_: Any) -> dict[str, Any]:
+            return {
+                "DBInstances": [{"DBInstanceStatus": "available", "Endpoint": {"Address": "i1"}}]
+            }
+
+    class Mongo:
+        def __init__(self, **_: Any) -> None:
+            self.admin = self
+
+        def aggregate(self, _: Any) -> list[dict[str, Any]]:
+            return [{"client": "192.0.2.10:5000", "active": False}]
+
+        def command(self, *_: Any) -> dict[str, Any]:
+            return {"users": [{"user": "test", "roles": [{"role": "read", "db": "app"}]}]}
+
+    class Exporter:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def export(self, data: MetricsData) -> MetricExportResult:
+            sent.append(data)
+            return MetricExportResult.SUCCESS
+
+        def shutdown(self) -> None:
+            pass
+
+    ddb = DynamoDB()
+    clients = {
+        "logs": FakeLogs([[auth_event("i1", "192.0.2.10:5000", "test", 1)]]),
+        "dynamodb": ddb,
+        "rds": Rds(),
+        "secretsmanager": _Secrets(),
+    }
+    with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
+        monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400)
+        monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.3)
+        if should_poll:
+            summary = handler.lambda_handler({}, context)
+            assert summary["connections"] == 1
+            assert summary["audit_complete"]
+        else:
+            with pytest.raises(TimeoutError):
+                handler.lambda_handler({}, context)
+
+    assert ddb.items["checkpoint"]["next_start_ms"]
+    assert ddb.items["conn#i1#192.0.2.10:5000"]["user"] == {"S": "test"}
+    assert len(sent) == 1, "completed audit was not exported at the polling reserve"
+    assert bool(discovered) is should_poll
+    metrics = {
+        metric.name: [point.value for point in metric.data.data_points]
+        for resource in sent[0].resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if isinstance(metric.data, Gauge)
+    }
+    expected = {"docdb.attributor.audit_events": [1]}
+    if should_poll:
+        expected |= {"docdb.connections.open": [1], "docdb.user.role": [1]}
+    assert metrics == expected
