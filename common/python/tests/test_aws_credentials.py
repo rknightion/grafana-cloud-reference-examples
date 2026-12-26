@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64encode
 from typing import Any
 
 import pytest
@@ -10,7 +11,10 @@ from grafana_cloud_common.aws.credentials import (
     GrafanaCloudCredential,
     parse_secret,
 )
+from grafana_cloud_common.config import LokiConfig
 from grafana_cloud_common.errors import ConfigError, PermanentError, RetryableError
+from grafana_cloud_common.loki import LogEntry, LokiClient
+from grafana_cloud_common.testing import FakeOpener, http_error
 
 
 def client_error(code: str) -> ClientError:
@@ -24,7 +28,7 @@ def client_error(code: str) -> ClientError:
 
 class FakeSecretsManager:
     def __init__(self, value: str | None = None, raises: Exception | None = None) -> None:
-        self._value = value
+        self.value = value
         self._raises = raises
         self.call_count = 0
 
@@ -32,7 +36,7 @@ class FakeSecretsManager:
         self.call_count += 1
         if self._raises is not None:
             raise self._raises
-        return {"SecretString": self._value}
+        return {"SecretString": self.value}
 
 
 class TestParseSecret:
@@ -165,3 +169,104 @@ class TestCredentialProvider:
         provider = CredentialProvider("secret", client=client)
         with pytest.raises(RetryableError, match="SomethingNew"):
             provider.token()
+
+
+def _basic_auth(tenant_id: str, token: str) -> str:
+    return f"Basic {b64encode(f'{tenant_id}:{token}'.encode()).decode()}"
+
+
+class _AuthCheckingOpener:
+    """Accepts only the currently active token, rejecting anything else with ``reject_status``."""
+
+    def __init__(self, expected_auth: str, *, reject_status: int) -> None:
+        self.expected_auth = expected_auth
+        self.reject_status = reject_status
+        self.authorizations: list[str] = []
+
+    def open(self, request: Any, timeout: float | None = None) -> Any:
+        auth = str(request.headers.get("Authorization", ""))
+        self.authorizations.append(auth)
+        if auth != self.expected_auth:
+            raise http_error(self.reject_status)
+        return FakeOpener([204]).open(request, timeout=timeout)
+
+
+class TestLokiClientCredentialRotation:
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_recovers_from_auth_rejection_by_forcing_a_secret_refresh(
+        self, config: LokiConfig, status: int
+    ) -> None:
+        """A warm client holding a cached token must bypass the provider cache on
+        a first-attempt 401/403 so a rotated secret is picked up immediately."""
+        secrets = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", client=secrets)
+        opener = _AuthCheckingOpener(_basic_auth(config.tenant_id, "glc_v1"), reject_status=status)
+        subject = LokiClient(config, provider.token, opener=opener)
+        batch = [({"service_name": "x"}, [LogEntry(1, "a")])]
+
+        assert subject.push(batch) == 1
+        assert secrets.call_count == 1
+
+        # Rotate the token on both Loki and Secrets Manager before the cache TTL expires.
+        secrets.value = '{"token":"glc_v2"}'
+        opener.expected_auth = _basic_auth(config.tenant_id, "glc_v2")
+
+        assert subject.push(batch) == 1
+        assert secrets.call_count == 2
+        assert opener.authorizations == [
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v2"),
+        ]
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_double_auth_rejection_refreshes_secret_once_then_raises_permanent(
+        self, config: LokiConfig, status: int
+    ) -> None:
+        secrets = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", client=secrets)
+        opener = FakeOpener([204, http_error(status), http_error(status)])
+        subject = LokiClient(config, provider.token, opener=opener)
+        batch = [({"service_name": "x"}, [LogEntry(1, "a")])]
+
+        assert subject.push(batch) == 1
+        secrets.value = '{"token":"glc_v2"}'
+
+        with pytest.raises(PermanentError, match="logs:write"):
+            subject.push(batch)
+
+        assert secrets.call_count == 2
+        assert [r.headers["authorization"] for r in opener.recorded] == [
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v2"),
+        ]
+
+    def test_successful_pushes_pick_up_a_rotated_secret_after_ttl_expiry(
+        self, config: LokiConfig
+    ) -> None:
+        secrets = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", ttl_seconds=0.0, client=secrets)
+        opener = FakeOpener([204, 204])
+        subject = LokiClient(config, provider.token, opener=opener)
+        batch = [({"service_name": "x"}, [LogEntry(1, "a")])]
+
+        assert subject.push(batch) == 1
+        secrets.value = '{"token":"glc_v2"}'
+        assert subject.push(batch) == 1
+
+        assert secrets.call_count == 2
+        assert [r.headers["authorization"] for r in opener.recorded] == [
+            _basic_auth(config.tenant_id, "glc_v1"),
+            _basic_auth(config.tenant_id, "glc_v2"),
+        ]
+
+    def test_rate_limit_retry_does_not_force_a_secret_refetch(self, config: LokiConfig) -> None:
+        secrets = FakeSecretsManager('{"token":"glc_v1"}')
+        provider = CredentialProvider("secret", client=secrets)
+        opener = FakeOpener([http_error(429, retry_after="0"), 204])
+        subject = LokiClient(config, provider.token, opener=opener)
+        batch = [({"service_name": "x"}, [LogEntry(1, "a")])]
+
+        assert subject.push(batch) == 1
+        assert secrets.call_count == 1
