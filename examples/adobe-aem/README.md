@@ -495,19 +495,13 @@ and check your deployment mode:
   `use_sqs = false`). If it is missing, reapply Terraform or restore the trigger
   in your own bucket configuration if Terraform does not manage it.
 
-**`401` in the function logs.** Three causes, and the body says which:
+**`401` or `403` in the function logs.** Check that the tenant ID matches the
+Cloud Access Policy token, that the token is still valid, and that it has the
+`logs:write` scope. A Grafana service account token will not work here.
 
-| Body | Cause |
-| --- | --- |
-| `invalid authentication credentials` | Wrong tenant id for that token, or a Grafana service-account token instead of a Cloud Access Policy token |
-| `invalid scope requested` | Live token, but its policy lacks `logs:write` |
-| `invalid token` | Revoked or malformed |
-
-**`400` with `entry too far behind`.** AEM's own timestamps are older than your
-tenant's `reject_old_samples_max_age`, which is a week on Grafana Cloud by
-default. Normal forwarding is near-real-time so this usually only bites on a
-replay of historical logs. Set `MAX_TIMESTAMP_AGE_SECONDS` so old lines are
-stamped at ingestion instead of failing the batch they travelled in.
+**`400` while replaying historical logs.** Check whether AEM's timestamps are
+older than your tenant's `reject_old_samples_max_age`. Set
+`MAX_TIMESTAMP_AGE_SECONDS` to stamp older lines at ingestion.
 
 **`429` in the logs.** Your tenant's rate limit, usually on a first run against a
 bucket with a backlog. Set `reserved_concurrency` to a real number, starting
@@ -532,8 +526,16 @@ usually collapses it. Lines with no timestamp, or restamped at ingestion time by
 `MAX_TIMESTAMP_AGE_SECONDS`, get a new timestamp and both copies are kept. See
 [Pushing to Loki](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/docs/loki-ingestion.md#delivery-is-at-least-once).
 
-**Something is in the dead-letter queue.** The message carries the original S3
-notification, so redriving it after a fix reprocesses exactly what failed:
+**Something is in the dead-letter queue.** Match the object URI in the original
+S3 notification to the Lambda `object failed` log. It gives a `reason` and
+`failure_class` without including log lines or Loki response bodies. Redrive
+`retryable` failures after the problem clears. Investigate unexpected errors
+before retrying. For `permanent` failures, fix permissions or configuration first,
+or upload corrected input instead of replaying a bad or missing object.
+
+The command below redrives the whole queue, not selected messages. Run it only
+when all queued messages are safe to retry. It reprocesses every object in each
+notification, including any that already shipped.
 
 ```bash
 # Terraform

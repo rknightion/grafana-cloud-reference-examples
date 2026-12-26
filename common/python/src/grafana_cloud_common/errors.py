@@ -11,7 +11,13 @@ from __future__ import annotations
 
 
 class GrafanaCloudError(Exception):
-    """Base class for everything this library raises."""
+    """Base class for everything this library raises.
+
+    ``log_reason`` is a separate, short diagnostic for operator logs. Set it
+    from code-owned text, never from a payload, response body or exception text.
+    """
+
+    log_reason: str | None = None
 
 
 class ConfigError(GrafanaCloudError):
@@ -28,9 +34,16 @@ class RetryableError(GrafanaCloudError):
     ``Retry-After`` on a 429 is more accurate than any local guess.
     """
 
-    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: float | None = None,
+        log_reason: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+        self.log_reason = log_reason
 
 
 class PermanentError(GrafanaCloudError):
@@ -40,9 +53,12 @@ class PermanentError(GrafanaCloudError):
     delays everything behind it.
     """
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status: int | None = None, log_reason: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.log_reason = log_reason
 
 
 class ParseError(PermanentError):

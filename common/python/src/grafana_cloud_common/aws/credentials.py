@@ -176,18 +176,31 @@ class CredentialProvider:
     def _classify(cls, exc: ClientError, secret_id: str) -> Exception:
         code = str(exc.response.get("Error", {}).get("Code", ""))
         if code == "ResourceNotFoundException":
-            return PermanentError(f"secret {secret_id!r} does not exist")
+            return PermanentError(
+                f"secret {secret_id!r} does not exist",
+                log_reason="credentials secret does not exist",
+            )
         if code in {"AccessDeniedException", "UnrecognizedClientException"}:
             return PermanentError(
                 f"not permitted to read secret {secret_id!r}. The function role needs "
                 f"secretsmanager:GetSecretValue on it, and kms:Decrypt on its key if "
-                f"it uses a customer-managed key."
+                f"it uses a customer-managed key.",
+                log_reason="Secrets Manager access denied; check secret and KMS permissions",
             )
         if code in cls._RETRYABLE_CODES:
-            return RetryableError(f"Secrets Manager unavailable for {secret_id!r}: {code}")
+            return RetryableError(
+                f"Secrets Manager unavailable for {secret_id!r}: {code}",
+                log_reason="Secrets Manager unavailable",
+            )
         if code in cls._PERMANENT_CODES:
-            return PermanentError(f"Secrets Manager rejected {secret_id!r}: {code}")
-        return RetryableError(f"Secrets Manager error for {secret_id!r}: {code or exc}")
+            return PermanentError(
+                f"Secrets Manager rejected {secret_id!r}: {code}",
+                log_reason="Secrets Manager request rejected",
+            )
+        return RetryableError(
+            f"Secrets Manager error for {secret_id!r}: {code or exc}",
+            log_reason="Secrets Manager error",
+        )
 
     def token(self) -> str:
         """Token-only accessor, shaped for LokiClient's token_provider parameter."""

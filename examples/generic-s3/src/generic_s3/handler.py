@@ -140,7 +140,7 @@ def _parse_timestamp(raw: object) -> int | None:
     except (TypeError, ValueError, OverflowError) as exc:
         # OverflowError, not ValueError, is what int(float("inf")) raises - and
         # "Infinity" is valid JSON to Python's decoder.
-        _LOG.warning("unparseable timestamp, using ingestion time", cause=str(exc))
+        _LOG.warning("unparseable timestamp, using ingestion time", error_type=type(exc).__name__)
         return None
 
 
