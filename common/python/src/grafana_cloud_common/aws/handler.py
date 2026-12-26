@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import unquote_plus
 
-from grafana_cloud_common.errors import PermanentError
+from grafana_cloud_common.errors import PermanentError, RetryableError
 from grafana_cloud_common.log import get_logger
 
 from .s3 import S3ObjectRef
@@ -152,6 +152,13 @@ def parse_event(event: dict[str, Any]) -> list[SourceMessage]:
 
     records = event.get("Records")
     if not isinstance(records, list):
+        if (
+            "Records" not in event
+            and event.get("Service") == _S3_TEST_EVENT_SERVICE
+            and event.get("Event") == "s3:TestEvent"
+        ):
+            _LOG.info("ignoring s3 test event")
+            return []
         raise PermanentError(
             f"unrecognised event shape; keys were {sorted(event)}. Expected an S3 "
             f"notification, an SQS batch, or an EventBridge S3 event."
@@ -224,33 +231,31 @@ def process_messages(
     context: LambdaContext | None = None,
     time_budget_ms: int = 15_000,
 ) -> BatchOutcome:
-    """Run ``handle_object`` over every object, isolating failures per message.
+    """Process objects and report failures to Lambda according to the event source.
 
-    A PermanentError on one object is logged and that message is marked failed;
-    every other message in the batch still ships. A RetryableError is also marked
-    failed, so SQS redelivers just that message.
+    SQS object failures are logged and reported by message ID, so other messages
+    still ship. Without an SQS message ID, the original object error is raised:
+    Lambda uses the invocation result, not the return value, to detect failure.
 
-    Stops early and marks the remainder failed when less than ``time_budget_ms``
-    of the invocation remains, rather than being killed mid-push. A timeout kill
-    gives no partial-failure response at all, so the entire batch redelivers and
-    every line already shipped is duplicated.
+    When less than ``time_budget_ms`` remains, report unstarted SQS messages as
+    failed or raise for unstarted direct work, rather than timing out mid-push.
     """
     outcome = BatchOutcome()
     out_of_time = False
 
     for message in messages:
+        if not out_of_time and context is not None:
+            remaining_ms = context.get_remaining_time_in_millis()
+            if remaining_ms < time_budget_ms:
+                _LOG.warning(
+                    "stopping early to avoid timing out",
+                    remaining_ms=remaining_ms,
+                    time_budget_ms=time_budget_ms,
+                )
+                out_of_time = True
         if out_of_time:
-            if message.message_id:
-                outcome.failed_message_ids.append(message.message_id)
-            continue
-
-        if context is not None and context.get_remaining_time_in_millis() < time_budget_ms:
-            _LOG.warning(
-                "stopping early to preserve the partial-failure response",
-                remaining_ms=context.get_remaining_time_in_millis(),
-                time_budget_ms=time_budget_ms,
-            )
-            out_of_time = True
+            if message.message_id is None and message.objects:
+                raise RetryableError("not enough time to process a direct object notification")
             if message.message_id:
                 outcome.failed_message_ids.append(message.message_id)
             continue
@@ -266,10 +271,12 @@ def process_messages(
             try:
                 outcome.lines_shipped += handle_object(ref)
                 outcome.objects_processed += 1
-            except Exception as exc:  # noqa: BLE001 - one bad object must not fail the batch
+            except Exception as exc:
+                _LOG.error("object failed", uri=ref.uri, error_type=type(exc).__name__)
+                if message.message_id is None:
+                    raise
                 failed = True
                 outcome.objects_failed += 1
-                _LOG.error("object failed", uri=ref.uri, error_type=type(exc).__name__)
         if failed and message.message_id:
             outcome.failed_message_ids.append(message.message_id)
 
