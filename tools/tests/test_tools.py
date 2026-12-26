@@ -919,3 +919,105 @@ class TestDocDbTerraformAndCloudFormationGuards:
         )
         assert cfn_param["MaxValue"] == 900
         assert cfn_param["MinValue"] <= cfn_param["Default"] <= cfn_param["MaxValue"]
+
+    def test_terraform_architecture_rejects_x86_64_when_bundled_for_arm64(self) -> None:
+        docdb_dir = REPO_ROOT / "examples" / "docdb-connection-attribution"
+        manifest = conformance.load_yaml(docdb_dir / "example.yaml")
+        declared_arch = manifest["runtime"]["architecture"]
+        assert declared_arch == "arm64"
+
+        tf_body = _tf_variable_body(docdb_dir / "terraform" / "variables.tf", "architecture")
+        match = re.search(
+            r"condition\s*=\s*contains\(\[(?P<values>[^\]]+)\],\s*var\.architecture\)",
+            tf_body,
+        )
+        assert match is not None, "architecture validation allowlist not found"
+        allowed = json.loads(f"[{match.group('values')}]")
+        assert allowed == [declared_arch], (
+            f"Terraform architecture allows {allowed!r}, expected only [{declared_arch!r}]"
+        )
+
+
+class TestRuntimeAndArchitectureAgreement:
+    @staticmethod
+    def _write_example(
+        tmp_path: Path,
+        *,
+        manifest_arch: str,
+        tf_arch: str | None = "arm64",
+        cfn_arch_param: str | None = None,
+        cfn_fn_arches: list[str] | None = None,
+    ) -> tuple[Path, dict[str, Any]]:
+        example_dir = tmp_path / "an-example"
+        (example_dir / "terraform").mkdir(parents=True)
+        (example_dir / "cloudformation").mkdir(parents=True)
+        tf_vars = 'variable "runtime" {\n  type = string\n  default = "python3.15"\n}\n'
+        if tf_arch is not None:
+            tf_vars += f'variable "architecture" {{\n  type = string\n  default = "{tf_arch}"\n}}\n'
+        (example_dir / "terraform" / "variables.tf").write_text(tf_vars, encoding="utf-8")
+
+        params: dict[str, Any] = {"LambdaRuntime": {"Type": "String", "Default": "python3.15"}}
+        if cfn_arch_param is not None:
+            params["Architecture"] = {"Type": "String", "Default": cfn_arch_param}
+        fn_props: dict[str, Any] = {"Runtime": {"Ref": "LambdaRuntime"}}
+        if cfn_fn_arches is not None:
+            fn_props["Architectures"] = cfn_fn_arches
+        cfn = {
+            "Parameters": params,
+            "Resources": {"Function": {"Type": "AWS::Lambda::Function", "Properties": fn_props}},
+        }
+        (example_dir / "cloudformation" / "template.yaml").write_text(
+            yaml.safe_dump(cfn), encoding="utf-8"
+        )
+        manifest = {
+            "name": "an-example",
+            "status": "alpha",
+            "runtime": {"identifier": "python3.15", "architecture": manifest_arch},
+            "iac": {"terraform": "terraform", "cloudformation": "cloudformation/template.yaml"},
+        }
+        return example_dir, manifest
+
+    def test_matching_architecture_passes(self, tmp_path: Path) -> None:
+        rules = conformance.load_yaml(conformance.CONFORMANCE_PATH)
+        example_dir, manifest = self._write_example(
+            tmp_path, manifest_arch="arm64", tf_arch="arm64", cfn_arch_param="arm64"
+        )
+        report = conformance.Report()
+        conformance.check_runtime_agreement(example_dir, manifest, rules, report)
+        assert report.ok, report.failures
+
+    def test_mismatched_terraform_architecture_default_fails(self, tmp_path: Path) -> None:
+        rules = conformance.load_yaml(conformance.CONFORMANCE_PATH)
+        example_dir, manifest = self._write_example(
+            tmp_path, manifest_arch="x86_64", tf_arch="arm64", cfn_arch_param="x86_64"
+        )
+        report = conformance.Report()
+        conformance.check_runtime_agreement(example_dir, manifest, rules, report)
+        assert not report.ok
+        assert any("architecture" in f for f in report.failures)
+
+    @pytest.mark.parametrize(
+        ("cfn_arch_param", "cfn_fn_arches"),
+        [
+            pytest.param("arm64", None, id="cfn-parameter"),
+            pytest.param(None, ["arm64"], id="cfn-literal-function"),
+        ],
+    )
+    def test_mismatched_cloudformation_architecture_fails(
+        self,
+        tmp_path: Path,
+        cfn_arch_param: str | None,
+        cfn_fn_arches: list[str] | None,
+    ) -> None:
+        rules = conformance.load_yaml(conformance.CONFORMANCE_PATH)
+        example_dir, manifest = self._write_example(
+            tmp_path,
+            manifest_arch="x86_64",
+            tf_arch="x86_64",
+            cfn_arch_param=cfn_arch_param,
+            cfn_fn_arches=cfn_fn_arches,
+        )
+        report = conformance.Report()
+        conformance.check_runtime_agreement(example_dir, manifest, rules, report)
+        assert not report.ok
+        assert any("architecture" in f.lower() for f in report.failures)
