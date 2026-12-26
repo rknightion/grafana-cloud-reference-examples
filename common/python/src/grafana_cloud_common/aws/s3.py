@@ -6,6 +6,7 @@ export runs in a 256 MB function. Nothing here calls ``.read()`` without a bound
 
 from __future__ import annotations
 
+import codecs
 import csv
 import gzip
 import io
@@ -106,9 +107,11 @@ class S3ObjectReader:
 
     One instance per execution environment: the boto3 client holds a connection
     pool, and rebuilding it per invocation adds a TLS handshake to every call.
+    ``max_line_bytes`` limits each decompressed physical line to 8 MiB by
+    default, excluding CR and LF. JSON arrays use ``max_json_bytes`` instead.
     """
 
-    __slots__ = ("_client", "_encoding", "_max_json_bytes")
+    __slots__ = ("_client", "_encoding", "_max_json_bytes", "_max_line_bytes")
 
     def __init__(
         self,
@@ -116,7 +119,11 @@ class S3ObjectReader:
         client: S3Sender | None = None,
         encoding: str = "utf-8",
         max_json_bytes: int = 64 * 1024 * 1024,
+        max_line_bytes: int = 8 * 1024 * 1024,
     ) -> None:
+        if max_line_bytes < 1:
+            raise ValueError("max_line_bytes must be a positive integer")
+        self._max_line_bytes = max_line_bytes
         self._client = client
         self._encoding = encoding
         self._max_json_bytes = max_json_bytes
@@ -180,14 +187,7 @@ class S3ObjectReader:
                 yield from self._json_array(buffered, ref)
                 return
 
-            text = io.TextIOWrapper(
-                buffered,
-                encoding=self._encoding,
-                # A single bad byte must not lose the rest of a customer's file.
-                errors="replace",
-                newline="",
-            )
-            yield from self._records(text, resolved, ref)
+            yield from self._records(self._physical_lines(buffered, ref), resolved, ref)
         except gzip.BadGzipFile as exc:
             # The object is not gzip despite its key. No retry can change that.
             raise ParseError(f"{ref.uri}: not a gzip stream: {exc}") from exc
@@ -202,8 +202,37 @@ class S3ObjectReader:
         finally:
             body.close()
 
+    def _physical_lines(self, stream: IO[bytes], ref: S3ObjectRef) -> Iterator[str]:
+        # Preserve the original byte count for malformed UTF-8 until after the check.
+        utf8 = codecs.lookup(self._encoding).name == "utf-8"
+        errors = "surrogateescape" if utf8 else "replace"
+        text = io.TextIOWrapper(stream, encoding=self._encoding, errors=errors, newline="")
+        encoder = codecs.getincrementalencoder(self._encoding)(errors=errors)
+        parts: list[str] = []
+        remaining = self._max_line_bytes
+        while part := text.readline(min(64 * 1024, remaining + 2)):
+            # A sized readline can split CRLF. Keep both bytes together for CSV.
+            if parts and parts[-1].endswith("\r") and part != "\n":
+                yield "".join(parts)
+                parts.clear()
+                remaining = self._max_line_bytes
+            content = part.rstrip("\r\n")
+            encoded = encoder.encode(content)
+            remaining -= len(encoded)
+            if remaining < 0:
+                raise ParseError(f"{ref.uri}: line exceeds max_line_bytes ({self._max_line_bytes})")
+            if utf8 and not content.isascii():
+                part = encoded.decode("utf-8", errors="replace") + part[len(content) :]
+            parts.append(part)
+            if part.endswith("\n"):
+                yield "".join(parts)
+                parts.clear()
+                remaining = self._max_line_bytes
+        if parts:
+            yield "".join(parts)
+
     def _records(
-        self, text: io.TextIOWrapper, record_format: RecordFormat, ref: S3ObjectRef
+        self, text: Iterator[str], record_format: RecordFormat, ref: S3ObjectRef
     ) -> Iterator[tuple[int, str]]:
         match record_format:
             case RecordFormat.LINES:
