@@ -7,6 +7,8 @@ bad template are all failures nobody would notice until a customer hit them.
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import sys
 import zipfile
@@ -558,6 +560,141 @@ class TestReadmeContract:
         )
         conformance.check_readme(example, {"status": "alpha"}, report)
         assert report.ok, report.failures
+
+
+class TestEventBridgePrerequisiteGuides:
+    @pytest.mark.parametrize(
+        ("has_prerequisite", "readme", "site_guide", "missing"),
+        [
+            (True, "", "", ["examples/an-example/README.md", "docs/examples/an-example.md"]),
+            (True, "before", "after", ["docs/examples/an-example.md"]),
+            (True, "before", "before", []),
+            (False, "", "", []),
+        ],
+    )
+    def test_eventbridge_prerequisite_is_named_before_verification(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        has_prerequisite: bool,
+        readme: str,
+        site_guide: str,
+        missing: list[str],
+    ) -> None:
+        examples = tmp_path / "examples"
+        monkeypatch.setattr(conformance, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(conformance, "EXAMPLES_DIR", examples)
+        template = examples / "an-example" / "cloudformation" / "template.yaml"
+        template.parent.mkdir(parents=True)
+        template.write_text(
+            'Outputs:\n  EventBridgePrerequisite:\n    Value: "Enable EventBridge"\n'
+            if has_prerequisite
+            else "Outputs: {}\n",
+            encoding="utf-8",
+        )
+        for guide, mention in (
+            (examples / "an-example" / "README.md", readme),
+            (tmp_path / "docs" / "examples" / "an-example.md", site_guide),
+        ):
+            guide.parent.mkdir(parents=True, exist_ok=True)
+            instruction = "Follow the `EventBridgePrerequisite` output.\n\n"
+            guide.write_text(
+                "## Deploy it\n\n"
+                + (instruction if mention == "before" else "")
+                + "## Check it worked\n\n"
+                + (instruction if mention == "after" else ""),
+                encoding="utf-8",
+            )
+
+        report = conformance.Report()
+        rules = conformance.load_yaml(conformance.CONFORMANCE_PATH)
+        conformance.check_template(template, rules, report)
+        reported = [
+            failure.split(":", 1)[0]
+            for failure in report.failures
+            if "EventBridgePrerequisite" in failure
+        ]
+        assert reported == missing, "EventBridgePrerequisite guide violations did not match"
+
+
+class TestQuickStartContract:
+    @pytest.mark.parametrize("example", ["generic-s3", "adobe-aem"])
+    def test_starter_inputs_match_verification(self, example: str) -> None:
+        directory = REPO_ROOT / "examples" / example
+        verification = (
+            (directory / "README.md")
+            .read_text(encoding="utf-8")
+            .split("## Check it worked", 1)[1]
+            .split("\n## ", 1)[0]
+        )
+        tfvars = (directory / "terraform" / "terraform.tfvars.example").read_text(encoding="utf-8")
+        tf = dict(re.findall(r'^([a-z_]+)\s*=\s*"([^"]*)"', tfvars, re.MULTILINE))
+        cfn = {
+            row["ParameterKey"]: row["ParameterValue"]
+            for row in json.loads(
+                (directory / "cloudformation" / "parameters.example.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+        }
+
+        services = set(re.findall(r'service_name="([^"]+)"', verification))
+        assert {tf["service_name"], cfn["ServiceName"]} == services, (
+            "starter service names do not match the verification queries"
+        )
+        probe = re.search(r"^aws s3 cp \S+ s3://[^/]+/(\S+)", verification, re.MULTILINE)
+        assert probe is not None, "verification does not show which S3 key to use"
+        key = probe.group(1)
+        assert key.startswith(tf["source_prefix"]) and key.endswith(tf["source_suffix"])
+        assert key.startswith(cfn["SourcePrefix"]) and key.endswith(cfn.get("SourceSuffix", ""))
+
+    @pytest.mark.parametrize("example", ["generic-s3", "adobe-aem", "docdb-connection-attribution"])
+    def test_site_table_covers_the_bundle_configuration(self, example: str) -> None:
+        readme = REPO_ROOT / "examples" / example / "README.md"
+        site_page = REPO_ROOT / "docs" / "examples" / f"{example}.md"
+        variables = re.compile(r"^\| `([A-Z][A-Z0-9_]+)` \|", re.MULTILINE)
+        bundle = set(variables.findall(readme.read_text(encoding="utf-8")))
+        site = set(variables.findall(site_page.read_text(encoding="utf-8")))
+        assert bundle <= site, f"site configuration is missing {sorted(bundle - site)}"
+
+
+class TestDashboardQuickStarts:
+    def test_aem_api_import_posts_both_bundled_dashboards(self, tmp_path: Path) -> None:
+        example = REPO_ROOT / "examples" / "adobe-aem"
+        readme = (example / "README.md").read_text(encoding="utf-8")
+        import_section = readme.split("### Import the dashboards", 1)[1].split("\n## ", 1)[0]
+        shell = import_section.split("```bash\n", 1)[1].split("```", 1)[0]
+        # Exercise the published shell command with the network boundary replaced.
+        result = subprocess.run(
+            ["bash", "-ec", 'curl() { printf "%s\\n" "$@"; }\n' + shell],
+            cwd=tmp_path,
+            env={"GRAFANA_SA_TOKEN": "test-token"},
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        posted = {
+            line.removeprefix("@") for line in result.stdout.splitlines() if line.startswith("@")
+        }
+        bundled = {
+            path.relative_to(example).as_posix() for path in (example / "dashboards").glob("*.json")
+        }
+        assert posted == bundled, "the API import command must send both bundled dashboards"
+
+    def test_docdb_unattributed_stat_uses_an_instant_query(self) -> None:
+        dashboard = (
+            REPO_ROOT
+            / "examples"
+            / "docdb-connection-attribution"
+            / "dashboards"
+            / "connections-by-user.json"
+        )
+        panels = json.loads(dashboard.read_text(encoding="utf-8"))["panels"]
+        targets = next(panel for panel in panels if panel["title"] == "Unattributed")["targets"]
+        assert all(target.get("instant") is True for target in targets), (
+            "the Unattributed stat must query a single point in time"
+        )
 
 
 class TestRootReadmeTable:
