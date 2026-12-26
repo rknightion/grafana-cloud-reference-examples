@@ -24,6 +24,8 @@ and by role.
 
 ## What is in the release download
 
+[Verify the release archives](../index.md#verify-release-archives) before extracting or deploying them.
+
 ```
 README.md                          this file
 lambda.zip                         the function code, ready to deploy
@@ -167,7 +169,7 @@ aws cloudformation deploy \
 
    A healthy run returns a summary such as
    `{"connections": 62, "active": 5, "unattributed": 8, "role_grants": 17, "series": 14, "audit_events": 221, "audit_complete": true, "failed_instances": []}`.
-   `role_grants` is `0` when the function's user cannot read roles.
+   `role_grants` is `0` when the function's user cannot read roles or no time remains for the role read.
    The first run reads up to a week of audit history, so `audit_events` is large once and small
    after that.
 
@@ -303,8 +305,9 @@ when there is no `docdb_user_role` data.
   driven by how often your applications open connections, not by this example. The lever is
   connection pooling in your applications, which is also the fix for most leaks.
 - **CloudWatch Logs `FilterLogEvents`:** one short read of new events per run.
-- **DynamoDB on demand:** one write per new client socket, one batch read per run, and one
-  TTL-refresh write per long-lived connection.
+- **DynamoDB on demand:** writes for audit mappings, batch reads in groups of up to 100 sockets,
+  and TTL-refresh writes for long-lived connections. Overlapping audit windows and retries can
+  add requests.
 - **Grafana Cloud:** one active series per (instance, user, app, state), so at most twice the
   per-(instance, user, app) count, plus the client host when enabled. Add one `docdb_user_role`
   series per role grant on the cluster. Tens of series for a typical cluster.
@@ -318,6 +321,19 @@ when there is no `docdb_user_role` data.
 **The by-role section is missing and the log says `user roles skipped`.** The function's user
 lacks the `viewUser` action. Grant the `viewUsersOnly` custom role from step 2 of the
 prerequisites; the next run exports the role series.
+
+**The run fails with `could not list connections`.** The function exports snapshots from the
+instances it could reach, then fails the run. Check the named instances' status, network access
+and the logged cause. A failed instance is missing from that run's snapshot.
+
+**The log says `incomplete attribution lookup`.** DynamoDB reads were throttled, did not finish
+before the deadline, or left keys unprocessed after retries. The function exports the results it
+could confirm and fails the run. Connections whose mappings could not be read are omitted unless
+their live data names a user. Check DynamoDB throttling and the Lambda timeout.
+
+**The log says `exported audit metrics without a connection snapshot`.** There was not enough
+time to discover or poll the instances. The function exports the audit metric and fails the run.
+Check the audit backlog and the Lambda timeout.
 
 **Every connection is `<unattributed>`.** No authenticate events are reaching the function. Check
 that the log group exists and has recent events. If it is empty, `audit_logs` is not applied (the
@@ -372,17 +388,19 @@ Each run does three things.
 1. **Reads new audit events.** `FilterLogEvents` on the audit log group, filtered to
    `authenticate`, from a checkpoint stored in DynamoDB. Each event gives `remote_ip` (which
    includes the port) and `param.user`. The function keeps the newest event per socket and writes
-   it with a condition that stops an older event from overwriting a newer one. Windows overlap by
+   it with a condition that stops an older event from overwriting a newer one. Mapping writes for
+   each page finish before the function saves a resume token past that page. Windows overlap by
    five minutes so late-delivered events are not missed.
 2. **Lists open connections on every instance.** `$currentOp` with
    `{allUsers: true, idleConnections: true}` only reports the instance it runs on, so the function
-   connects to each instance endpoint directly, reusing its client across runs so that it does not
-   add an authenticate event of its own every minute.
+   connects to each instance endpoint directly, polling instances concurrently and reusing its
+   clients across runs so that it does not add an authenticate event of its own every minute.
 3. **Joins and exports.** Each connection's `client` is looked up in the table. An active
    connection's own `effectiveUsers` wins, because it is current; an idle one takes the audit
    match. Each connection is counted as active or idle from `$currentOp`'s own `active` field, and
-   the user list (`usersInfo`) is read once per run, since users and roles are cluster-wide. The
-   counts and role grants go out as OTLP gauges, with `service.instance.id` fixed per cluster so a
+   the user list (`usersInfo`) is read from a reachable instance when time permits, since users
+   and roles are cluster-wide. The counts and role grants go out as OTLP gauges, with
+   `service.instance.id` fixed per cluster so a
    Lambda cold start does not begin a fresh set of series that double-counts across the query
    window.
 
