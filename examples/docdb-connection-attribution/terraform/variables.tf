@@ -245,13 +245,13 @@ variable "memory_mb" {
 }
 
 variable "timeout_seconds" {
-  description = "Invocation timeout. Must comfortably exceed one join-and-export run against the cluster's audit log."
+  description = "Invocation timeout. Must exceed the 12-second post-poll export reserve and comfortably cover one join-and-export run against the cluster's audit log."
   type        = number
   default     = 60
 
   validation {
-    condition     = var.timeout_seconds >= 1 && var.timeout_seconds <= 900
-    error_message = "timeout_seconds must be between 1 and 900."
+    condition     = var.timeout_seconds >= 13 && var.timeout_seconds <= 900
+    error_message = "timeout_seconds must be between 13 and 900 (the handler reserves 12 seconds after polling)."
   }
 }
 
