@@ -94,6 +94,7 @@ def ingest(
         if token:
             kwargs["nextToken"] = token
         page = logs.filter_log_events(**kwargs)
+        pending: dict[tuple[str, str], tuple[int, str]] = {}
         for event in page.get("events", []):
             parsed = parse_event(event.get("message", ""))
             if parsed is None:
@@ -102,14 +103,12 @@ def ingest(
             remote, user, ts = parsed
             key = (str(event.get("logStreamName", "")), remote)
             if key not in latest or ts > latest[key][0]:
-                latest[key] = (ts, user)
+                latest[key] = pending[key] = (ts, user)
+        # Only resume past this page once all of its mapping writes have finished.
+        store.record_page(pending)
         token = page.get("nextToken")
-        if not token or time_left_ms() < reserve_ms:
+        if not token or time_left_ms() <= reserve_ms:
             break
-
-    # Dedupe within the run first, so a busy socket costs one write rather than one per event.
-    for (instance, remote), (ts, user) in latest.items():
-        store.record(instance, remote, user, ts)
 
     complete = token is None
     if complete:
