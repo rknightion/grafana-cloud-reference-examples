@@ -284,6 +284,9 @@ towards the 900 s Lambda maximum, and `memory_mb` with it, since memory buys CPU
 
 ## Limitations
 
+- Each input line has a size limit that also applies when upgrading. See the
+  [S3 line size limit](generic-s3.md#s3-line-size-limit); to customise it for this example,
+  rebuild with `just package adobe-aem`.
 - **Request/response pairing is within one object only.** A request whose response lands in the
   next hour's file is never paired, and ships with `correlated="false"`.
 - **Three parsers are unverified against production output** - see

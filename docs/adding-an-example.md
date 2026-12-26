@@ -100,6 +100,11 @@ Before writing anything, check what already exists:
 | Grant read access to the credential secret | `common/terraform/modules/grafana-cloud-credentials` |
 | Test doubles for the Loki client and S3 reader | `grafana_cloud_common.testing` |
 
+The S3 readers accept `max_line_bytes` in Python and `maxLineBytes` in Node.js. Use a positive
+integer, which must also be a safe integer in Node.js. See the
+[S3 line size limit](examples/generic-s3.md#s3-line-size-limit) for the default and its effect on
+input objects.
+
 If an example needs something the shared code nearly does, change the shared
 code. A fork of the Loki client is how the retry semantics diverge and one
 example quietly stops honouring `Retry-After`.
