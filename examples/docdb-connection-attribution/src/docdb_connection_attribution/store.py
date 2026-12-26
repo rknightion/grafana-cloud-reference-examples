@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -134,8 +134,8 @@ class AttributionStore:
     ) -> dict[tuple[str, str], str]:
         """Users for these sockets. An incomplete read raises with the hits and unread keys.
 
-        The optional monotonic deadline bounds the wait for reads so export can still run.
-        A complete lookup refreshes stale hits to keep open connections attributed.
+        The optional monotonic deadline bounds reads and stale-hit refreshes so export can
+        still run. An unfinished refresh does not discard a completed read.
         """
         wanted = {mapping_key(i, c): (i, c) for i, c in keys}
         found: dict[tuple[str, str], str] = {}
@@ -192,13 +192,39 @@ class AttributionStore:
                 # A running SDK read cannot be cancelled, but it must not delay export.
                 pool.shutdown(wait=False, cancel_futures=True)
         if stale:
-            expires_at = str(int(time.time()) + self._ttl_seconds)
-            with ThreadPoolExecutor(max_workers=_WRITE_WORKERS) as pool:
-                for _ in pool.map(
-                    lambda pk: self._refresh(pk, expires_at), stale, buffersize=_WRITE_WORKERS
-                ):
-                    pass
+            self._refresh_stale(stale, deadline)
         return found
+
+    def _refresh_stale(self, stale: list[str], deadline: float | None) -> None:
+        expires_at = str(int(time.time()) + self._ttl_seconds)
+        keys = iter(stale)
+
+        def refresh(pk: str) -> None:
+            if deadline is None or time.monotonic() < deadline:
+                self._refresh(pk, expires_at)
+
+        pool = ThreadPoolExecutor(max_workers=_WRITE_WORKERS)
+        jobs = set()
+        try:
+            while True:
+                while len(jobs) < _WRITE_WORKERS:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        break
+                    pk = next(keys, None)
+                    if pk is None:
+                        break
+                    jobs.add(pool.submit(refresh, pk))
+                if not jobs:
+                    break
+                budget = None if deadline is None else max(0.0, deadline - time.monotonic())
+                done, jobs = wait(jobs, timeout=budget, return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for job in done:
+                    job.result()
+        finally:
+            # Refreshes maintain future attribution; an in-flight write must not block this one.
+            pool.shutdown(wait=deadline is None, cancel_futures=True)
 
     def _refresh(self, pk: str, expires_at: str) -> None:
         try:
