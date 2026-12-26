@@ -560,6 +560,61 @@ class TestReadmeContract:
         assert report.ok, report.failures
 
 
+class TestEventBridgePrerequisiteGuides:
+    @pytest.mark.parametrize(
+        ("has_prerequisite", "readme", "site_guide", "missing"),
+        [
+            (True, "", "", ["examples/an-example/README.md", "docs/examples/an-example.md"]),
+            (True, "before", "after", ["docs/examples/an-example.md"]),
+            (True, "before", "before", []),
+            (False, "", "", []),
+        ],
+    )
+    def test_eventbridge_prerequisite_is_named_before_verification(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        has_prerequisite: bool,
+        readme: str,
+        site_guide: str,
+        missing: list[str],
+    ) -> None:
+        examples = tmp_path / "examples"
+        monkeypatch.setattr(conformance, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(conformance, "EXAMPLES_DIR", examples)
+        template = examples / "an-example" / "cloudformation" / "template.yaml"
+        template.parent.mkdir(parents=True)
+        template.write_text(
+            'Outputs:\n  EventBridgePrerequisite:\n    Value: "Enable EventBridge"\n'
+            if has_prerequisite
+            else "Outputs: {}\n",
+            encoding="utf-8",
+        )
+        for guide, mention in (
+            (examples / "an-example" / "README.md", readme),
+            (tmp_path / "docs" / "examples" / "an-example.md", site_guide),
+        ):
+            guide.parent.mkdir(parents=True, exist_ok=True)
+            instruction = "Follow the `EventBridgePrerequisite` output.\n\n"
+            guide.write_text(
+                "## Deploy it\n\n"
+                + (instruction if mention == "before" else "")
+                + "## Check it worked\n\n"
+                + (instruction if mention == "after" else ""),
+                encoding="utf-8",
+            )
+
+        report = conformance.Report()
+        rules = conformance.load_yaml(conformance.CONFORMANCE_PATH)
+        conformance.check_template(template, rules, report)
+        reported = [
+            failure.split(":", 1)[0]
+            for failure in report.failures
+            if "EventBridgePrerequisite" in failure
+        ]
+        assert reported == missing, "EventBridgePrerequisite guide violations did not match"
+
+
 class TestRootReadmeTable:
     def test_the_real_table_agrees_with_every_manifest(self) -> None:
         """It said adobe-aem was `planned` long after it was not."""
