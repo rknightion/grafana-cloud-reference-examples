@@ -104,88 +104,56 @@ search_or_die() {
   printf '%s' "$output"
 }
 
-# --- Fixed-string scans ------------------------------------------------------
+# A filter, when supplied, receives the search hits after its own arguments.
+scan_pattern() {
+  local label=$1 pattern=$2 mode=$3
+  shift 3
+  local -a tree=(rg "${RG_ARGS[@]}" -n)
+  local -a history=(git grep -I -n)
+  local -a history_paths=(-- . ":(exclude)${self}")
+  case $mode in
+    fixed)
+      tree+=(-F)
+      history+=(-F)
+      ;;
+    regex|regex-ignorecase)
+      tree+=(--glob '!LICENSE')
+      history+=(-E)
+      history_paths+=(':(exclude)LICENSE')
+      if [[ $mode == regex-ignorecase ]]; then
+        tree+=(-i)
+        history+=(-i)
+      fi
+      ;;
+    home-path)
+      # The fingerprint filter needs plain, case-sensitive, line-numbered hits.
+      tree+=(--no-config --color=never --case-sensitive)
+      history+=(--no-color --no-column -E)
+      ;;
+    *)
+      echo "public-release scan: unknown scan mode $mode" >&2
+      exit 2
+      ;;
+  esac
 
-scan_fixed() {
-  local label=$1 pattern=$2
-  local hits
-  hits=$(search_or_die rg "${RG_ARGS[@]}" -n -i -F -- "$pattern" .)
-  if [[ -n $hits ]]; then
-    printf '%s\n' "$hits"
-    echo "public-release scan: found $label in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I -n -i -F -- "$pattern" "${history_revisions[@]}" \
-      -- . ":(exclude)${self}")
+  local location hits
+  for location in 'the working tree' 'reachable Git history'; do
+    if [[ $location == 'the working tree' ]]; then
+      hits=$(search_or_die "${tree[@]}" -- "$pattern" .)
+    elif [[ -n $history_list ]]; then
+      hits=$(search_or_die "${history[@]}" -- "$pattern" "${history_revisions[@]}" "${history_paths[@]}")
+    else
+      continue
+    fi
+    if [[ -n $hits && $# -gt 0 ]]; then
+      hits=$("$@" "$hits")
+    fi
     if [[ -n $hits ]]; then
       printf '%s\n' "$hits"
-      echo "public-release scan: found $label in reachable Git history" >&2
+      echo "public-release scan: found $label in $location" >&2
       failed=1
     fi
-  fi
-}
-
-scan_fixed_case_sensitive() {
-  local label=$1 pattern=$2
-  local hits
-  hits=$(search_or_die rg "${RG_ARGS[@]}" -n -F -- "$pattern" .)
-  if [[ -n $hits ]]; then
-    printf '%s\n' "$hits"
-    echo "public-release scan: found $label in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I -n -F -- "$pattern" "${history_revisions[@]}" \
-      -- . ":(exclude)${self}")
-    if [[ -n $hits ]]; then
-      printf '%s\n' "$hits"
-      echo "public-release scan: found $label in reachable Git history" >&2
-      failed=1
-    fi
-  fi
-}
-
-scan_regex() {
-  local label=$1 pattern=$2
-  local hits
-  hits=$(search_or_die rg "${RG_ARGS[@]}" --glob '!LICENSE' \
-    -n -- "$pattern" .)
-  if [[ -n $hits ]]; then
-    printf '%s\n' "$hits"
-    echo "public-release scan: found $label in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I -n -E -- "$pattern" "${history_revisions[@]}" \
-      -- . ':(exclude)LICENSE' ":(exclude)${self}")
-    if [[ -n $hits ]]; then
-      printf '%s\n' "$hits"
-      echo "public-release scan: found $label in reachable Git history" >&2
-      failed=1
-    fi
-  fi
-}
-
-scan_regex_ignorecase() {
-  local label=$1 pattern=$2
-  local hits
-  hits=$(search_or_die rg "${RG_ARGS[@]}" --glob '!LICENSE' \
-    -n -i -- "$pattern" .)
-  if [[ -n $hits ]]; then
-    printf '%s\n' "$hits"
-    echo "public-release scan: found $label in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I -n -i -E -- "$pattern" "${history_revisions[@]}" \
-      -- . ':(exclude)LICENSE' ":(exclude)${self}")
-    if [[ -n $hits ]]; then
-      printf '%s\n' "$hits"
-      echo "public-release scan: found $label in reachable Git history" >&2
-      failed=1
-    fi
-  fi
+  done
 }
 
 # --- Credential material -----------------------------------------------------
@@ -199,18 +167,19 @@ scan_regex_ignorecase() {
 # The prefixes are written split so this control does not itself put a
 # greppable token prefix into a public repository.
 
-scan_regex "a Grafana Cloud access policy token" "gl""c_[A-Za-z0-9+/=_-]{32,}"
-scan_regex "a Grafana service account token" "gl""sa_[A-Za-z0-9+/=_-]{32,}"
-scan_regex "a GitHub token" "(gh""p|gh""o|gh""u|gh""s|gh""r)_[A-Za-z0-9]{30,}|github""_pat_[A-Za-z0-9_]{20,}"
-scan_regex "an AWS access key id" "(AKIA|ASIA)[A-Z0-9]{16}"
-scan_regex "an AWS secret access key assignment" \
-  "aws_secret_access_key[[:space:]]*[=:][[:space:]]*[\"']?[A-Za-z0-9/+=]{40}"
-scan_regex "a Slack token" "xox[abprs]-[A-Za-z0-9-]{10,}"
-scan_regex "a JWT" "eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\."
-scan_fixed_case_sensitive "private key material" "-----BEGIN ""PRIVATE KEY-----"
-scan_fixed_case_sensitive "RSA private key material" "-----BEGIN RSA ""PRIVATE KEY-----"
-scan_fixed_case_sensitive "OpenSSH private key material" "-----BEGIN OPENSSH ""PRIVATE KEY-----"
-scan_fixed_case_sensitive "an encrypted private key" "-----BEGIN ENCRYPTED ""PRIVATE KEY-----"
+scan_pattern "a Grafana Cloud access policy token" "gl""c_[A-Za-z0-9+/=_-]{32,}" regex
+scan_pattern "a Grafana service account token" "gl""sa_[A-Za-z0-9+/=_-]{32,}" regex
+scan_pattern "a GitHub token" "(gh""p|gh""o|gh""u|gh""s|gh""r)_[A-Za-z0-9]{30,}|github""_pat_[A-Za-z0-9_]{20,}" regex
+scan_pattern "an AWS access key id" "(AKIA|ASIA)[A-Z0-9]{16}" regex
+scan_pattern "an AWS secret access key assignment" \
+  "aws_secret_access_key[[:space:]]*[=:][[:space:]]*[\"']?[A-Za-z0-9/+=]{40}" regex
+scan_pattern "a Slack token" "xox[abprs]-[A-Za-z0-9-]{10,}" regex
+scan_pattern "a JWT" "eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\." regex
+key_header="-----""BEGIN"
+scan_pattern "private key material" "$key_header PRIVATE KEY-----" fixed
+scan_pattern "RSA private key material" "$key_header RSA PRIVATE KEY-----" fixed
+scan_pattern "OpenSSH private key material" "$key_header OPENSSH PRIVATE KEY-----" fixed
+scan_pattern "an encrypted private key" "$key_header ENCRYPTED PRIVATE KEY-----" fixed
 
 # --- Environment identity ----------------------------------------------------
 #
@@ -281,11 +250,11 @@ if [[ -z $identity_pattern ]]; then
     exit 2
   fi
 else
-  scan_regex_ignorecase "source-environment identity" "$identity_pattern"
+  scan_pattern "source-environment identity" "$identity_pattern" regex-ignorecase
 fi
 
-scan_regex "a private IPv4 endpoint" \
-  "https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)"
+scan_pattern "a private IPv4 endpoint" \
+  "https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)" regex
 
 filter_home_path_hits() {
   local aem='examples/adobe-aem/fixtures/author_aemerror.log'
@@ -310,67 +279,23 @@ filter_home_path_hits() {
   done <<<"$1"
 }
 
-scan_home_paths() {
-  local pattern='/(Users|home)/'
-  local hits
-  hits=$(search_or_die rg --no-config "${RG_ARGS[@]}" --color=never --case-sensitive -n -- "$pattern" .)
-  hits=$(filter_home_path_hits "$hits")
-  if [[ -n $hits ]]; then
-    printf '%s\n' "$hits"
-    echo "public-release scan: found an absolute home path in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I --no-color --no-column -n -E -- "$pattern" "${history_revisions[@]}" \
-      -- . ":(exclude)${self}")
-    hits=$(filter_home_path_hits "$hits")
-    if [[ -n $hits ]]; then
-      printf '%s\n' "$hits"
-      echo "public-release scan: found an absolute home path in reachable Git history" >&2
-      failed=1
-    fi
-  fi
-}
+scan_pattern "an absolute home path" '/(Users|home)/' home-path filter_home_path_hits
 
-scan_home_paths
-
-# Matches every candidate, then drops the lines that only contain a documented
-# placeholder. A negative lookahead would be the obvious way to write this, and
-# neither ripgrep's default engine nor `git grep -E` supports look-around - the
-# first version of this file used one and the search errored out.
-scan_regex_excluding() {
-  local label=$1 pattern=$2 allowed=$3
-  local hits filtered
-  hits=$(search_or_die rg "${RG_ARGS[@]}" --glob '!LICENSE' \
-    -n -- "$pattern" .)
-  filtered=$(printf '%s' "$hits" | rg -v -- "$allowed" || true)
-  if [[ -n $filtered ]]; then
-    printf '%s\n' "$filtered"
-    echo "public-release scan: found $label in the working tree" >&2
-    failed=1
-  fi
-  if ((${#history_revisions[@]} > 0)); then
-    hits=$(search_or_die git grep -I -n -E -- "$pattern" "${history_revisions[@]}" \
-      -- . ':(exclude)LICENSE' ":(exclude)${self}")
-    filtered=$(printf '%s' "$hits" | rg -v -- "$allowed" || true)
-    if [[ -n $filtered ]]; then
-      printf '%s\n' "$filtered"
-      echo "public-release scan: found $label in reachable Git history" >&2
-      failed=1
-    fi
-  fi
+# Search for candidates first; neither search backend supports look-around.
+filter_allowed_lines() {
+  search_or_die rg -v -- "$1" <<<"$2"
 }
 
 # 123456789012 is the account id AWS itself uses in documentation, and every
 # example here uses it, so it is the one allowed form.
-scan_regex_excluding "a real AWS account id in an ARN" \
-  "arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:" \
-  "123456789012"
+scan_pattern "a real AWS account id in an ARN" \
+  "arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:" regex \
+  filter_allowed_lines "123456789012"
 
 # 123456 is the placeholder tenant id used throughout the examples.
-scan_regex_excluding "a real Grafana Cloud tenant id" \
-  "GRAFANA_CLOUD_LOKI_TENANT_ID[[:space:]]*[=:][[:space:]]*[\"']?[0-9]{5,}" \
-  "[^0-9]123456([^0-9]|$)"
+scan_pattern "a real Grafana Cloud tenant id" \
+  "GRAFANA_CLOUD_LOKI_TENANT_ID[[:space:]]*[=:][[:space:]]*[\"']?[0-9]{5,}" regex \
+  filter_allowed_lines "[^0-9]123456([^0-9]|$)"
 
 # --- Forbidden filenames -----------------------------------------------------
 #
