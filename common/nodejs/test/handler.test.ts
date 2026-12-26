@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { PermanentError } from '../src/errors.js';
+import { ConfigError, ParseError, PermanentError, RetryableError } from '../src/errors.js';
 import { parseEvent, processMessages, toResponse } from '../src/aws/handler.js';
 import type { S3ObjectRef } from '../src/aws/s3.js';
 
@@ -113,6 +113,83 @@ describe('parseEvent', () => {
 
   it('throws a permanent error on an unrecognised event', () => {
     expect(() => parseEvent({ someOtherTrigger: true })).toThrow(PermanentError);
+  });
+});
+
+describe('safe diagnostics', () => {
+  const marker = 'fixture-value';
+
+  function captureStdout(): { lines: string[]; restore: () => void } {
+    const lines: string[] = [];
+    const spy = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation((chunk: string | Uint8Array) => {
+        lines.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        return true;
+      });
+    return { lines, restore: () => spy.mockRestore() };
+  }
+
+  it.each([
+    {
+      kind: 'parse',
+      cause: new ParseError(marker.repeat(100)),
+      classification: 'permanent',
+      reason: /parsed/,
+    },
+    {
+      kind: 'configuration',
+      cause: new ConfigError(marker),
+      classification: 'permanent',
+      reason: /configuration/,
+    },
+    {
+      kind: 'retryable',
+      cause: new RetryableError(marker),
+      classification: 'retryable',
+      reason: /temporary/,
+    },
+    {
+      kind: 'unexpected',
+      cause: Object.assign(new Error(marker), { name: marker }),
+      classification: 'retryable',
+      reason: /investigate/,
+    },
+  ])('writes a bounded reason for a $kind failure', async ({ cause, classification, reason }) => {
+    const messageId = `${marker}-delivery`;
+    const event = {
+      Records: [sqsRecord(messageId, { Records: [s3Record(`${marker}-key`, `${marker}-bucket`)] })],
+    };
+    const { lines, restore } = captureStdout();
+    try {
+      const outcome = await processMessages(parseEvent(event), () => Promise.reject(cause));
+      expect(toResponse(outcome)).toEqual({ batchItemFailures: [{ itemIdentifier: messageId }] });
+    } finally {
+      restore();
+    }
+
+    expect(lines).toHaveLength(1);
+    const line = lines[0] ?? '';
+    const entry = JSON.parse(line) as { failure_class?: string; reason?: string };
+    expect(entry.failure_class).toBe(classification);
+    expect(entry.reason).toMatch(reason);
+    expect(Buffer.byteLength(entry.reason ?? '')).toBeLessThanOrEqual(256);
+    expect(line).not.toContain(marker);
+  });
+
+  it('reports a malformed SQS notification without logging its contents', async () => {
+    const messageId = `${marker}-delivery`;
+    const { lines, restore } = captureStdout();
+    try {
+      const messages = parseEvent({ Records: [sqsRecord(messageId, `${marker} is not JSON`)] });
+      const outcome = await processMessages(messages, () => Promise.resolve(0));
+      expect(toResponse(outcome)).toEqual({ batchItemFailures: [{ itemIdentifier: messageId }] });
+    } finally {
+      restore();
+    }
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain(marker);
   });
 });
 
