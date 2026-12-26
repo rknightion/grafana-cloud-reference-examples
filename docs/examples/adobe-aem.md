@@ -295,9 +295,10 @@ response lines. Check `aemrequest` is being forwarded and that `CORRELATE_REQUES
 towards the 900 s Lambda maximum, and `memory_mb` with it, since memory buys CPU.
 
 **Something is in the dead-letter queue.** Check the `object failed` log for each object in the
-notification. See the
+notification. See [diagnosing failed deliveries](../loki-ingestion.md#diagnosing-failed-deliveries)
+for the failure fields and redrive precautions, and the
 [redrive runbook](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/adobe-aem/README.md#troubleshooting)
-before moving messages back to the source queue.
+for the queue command.
 
 ## Limitations
 

@@ -92,8 +92,8 @@ For a genuine historical backfill, get the tenant limit raised first. There is n
 client-side trick for it.
 
 **Sort ascending within a stream.** Loki tolerates some out-of-order ingestion,
-but an unsorted batch can be partially rejected with a 400 naming only the first
-offending line, which is miserable to debug. Both client libraries sort for you.
+but an unsorted batch can be partially rejected with a 400. Both client libraries
+sort for you.
 
 ## Batching
 
@@ -116,15 +116,42 @@ object across a big S3 prefix - hits it, and every function then retries at once
 
 Three things handle this:
 
-- **429 and 5xx are retried; 4xx is not.** A 400 from a bad label set or an
-  out-of-window timestamp can never succeed, and retrying it wastes the budget.
-- **`Retry-After` is honoured** when Loki sends it, because the server's own
-  number beats any local guess.
+- **408, 425, 429, 500, 502, 503 and 504 are retried.** A 400 from a bad label
+  set or an out-of-window timestamp is a permanent failure. For a 401 or 403 on
+  the first attempt, the client retries with another token lookup if attempts remain.
+- **`Retry-After` is honoured** in delta-seconds form, up to 30 seconds.
+  HTTP-date values use local backoff instead.
 - **Backoff uses full jitter.** Without jitter, a fan-out retries in lockstep and
   hits the same limit at the same instant.
 
 Set `reserved_concurrency` before pointing an example at a bucket with a large
 existing backlog. It is the only thing that actually bounds the fan-out.
+
+### Diagnosing failed deliveries
+
+For the Python S3 examples, match the `uri` in an `object failed` log to the
+object in the SQS notification. The log also includes `message_id`, `error_type`,
+`failure_class` and a short `reason`. Loki response bodies and parser diagnostics
+are not included in these reasons.
+
+For a `retryable` failure, redrive after the underlying problem clears. Investigate
+an unexpected error before redriving. For a `permanent` failure, fix permissions
+or configuration first, or upload corrected input instead of replaying a bad or
+missing object. A queue-wide redrive retries every queued message and every object
+in each notification, including objects that already shipped, so it can duplicate
+lines. Redrive the whole queue only when all its messages are safe to retry.
+
+The Node helper logs `error_type`, `failure_class` and `reason` for an object
+failure, without the object URI or message ID. If you upgrade and filter Loki
+retry warnings by the removed `detail` field, update your queries to use `status`.
+The Python transport warning and generic-s3 timestamp warning use `error_type`
+instead of `cause`. Node transport warnings no longer include `cause`; Node object
+failure logs no longer include `uri` or `cause`, and malformed SQS logs no longer
+include `message_id` or a JSON parser `cause`. Node Loki retry warnings no longer
+include `retry_after_seconds`. Their messages are `loki push rejected` and
+`loki push unauthorised`. Ignored EventBridge event logs no longer include
+`detail_type`, and unrecognised event errors no longer list the event keys. Update
+any queries or alerts that use these fields or messages.
 
 ### Delivery is at-least-once
 

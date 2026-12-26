@@ -54,9 +54,8 @@ Scope it to exactly what the example writes, and no more:
 | Profiles | `profiles:write` |
 
 A token with `logs:write` cannot read logs back, which is the correct blast
-radius for a shipper. Set an expiry if your policy requires one, and note that
-the function picks up a rotated token within its cache TTL (15 minutes by
-default) without a redeploy.
+radius for a shipper. Set an expiry if your policy requires one. See
+[Rotating](#rotating) for how a function picks up a changed token.
 
 ## Storing the token
 
@@ -121,13 +120,14 @@ parameter that has a default, or a credential-shaped environment variable.
 
 ## Rotating
 
-Update the secret. Warm containers pick the new value up within the cache TTL
-(`DEFAULT_CACHE_TTL_SECONDS`, 15 minutes), and a 401 triggers an immediate
-re-fetch and one retry - so a rotation mid-flight recovers on its own.
+Update the secret. The credential provider caches the value for 15 minutes by
+default. The Loki client also caches its authorisation header, so an expiry of
+the provider cache alone does not refresh a header used by successful pushes.
 
-A second 401 after a refresh is treated as permanent and not retried, because a
-wrong scope on the access policy never recovers and retrying it burns the whole
-retry budget.
+A 401 or 403 on the first attempt clears the header and, if attempts remain,
+retries after looking up the token. That lookup can still return the cached
+secret until its TTL expires. A later 401 or 403 is treated as permanent. A new
+execution environment fetches the current secret on its first push.
 
 ## Diagnosing a 401 or 403
 
