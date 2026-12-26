@@ -185,8 +185,9 @@ aws cloudformation deploy \
    ![Raw docdb_connections_open series](../assets/screenshots/docdb-connection-attribution/03-raw-series.png)
 
 4. **Import the dashboard.** In Grafana, **Dashboards -> New -> Import**, upload
-   [`dashboards/connections-by-user.json`](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/dashboards/connections-by-user.json),
-   and choose your Prometheus data source.
+   [`dashboards/connections-by-user.json`](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/dashboards/connections-by-user.json).
+   Open the imported dashboard and select your source from the **Prometheus data source** variable
+   at the top.
 
    ![Open connections by user](../assets/screenshots/docdb-connection-attribution/02-open-connections-by-user.png)
 

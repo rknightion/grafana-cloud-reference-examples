@@ -169,17 +169,20 @@ Do this after step 2 of the next section, so the variables have values to offer.
 Upload `dashboards/*.json` through *Dashboards → New → Import*, or:
 
 ```bash
-curl -X POST \
-  -H "Authorization: Bearer $GRAFANA_SA_TOKEN" \
-  -H 'Content-Type: application/json' \
-  "https://<your-stack>.grafana.net/apis/dashboard.grafana.app/v2/namespaces/stacks-<stack-id>/dashboards" \
-  --data-binary @dashboards/traffic-and-performance.json
+for dashboard in dashboards/traffic-and-performance.json dashboards/errors-and-operations.json; do
+  curl --fail-with-body -X POST \
+    -H "Authorization: Bearer $GRAFANA_SA_TOKEN" \
+    -H 'Content-Type: application/json' \
+    "https://<your-stack>.grafana.net/apis/dashboard.grafana.app/v2/namespaces/stacks-<stack-id>/dashboards" \
+    --data-binary "@$dashboard"
+done
 ```
 
-Then set the **Service**, **AEM environment** and **AEM tier** variables at the
-top. They are driven by label values, so an environment that did not set
-`aem_env_id` offers nothing for that variable - which is why it is worth setting
-even with a single environment.
+On each dashboard, select your **Loki data source**, then set **Service**,
+**AEM environment** and **AEM tier**. The dashboards require the `aem_env_id`
+label even for a single environment: the **All** filter still excludes logs
+without that label. Set `aem_env_id` in Terraform or `AemEnvId` in
+CloudFormation before shipping logs.
 
 ## Check it worked
 
@@ -478,9 +481,10 @@ with 10.
 request log's response lines. Check `aemrequest` is being forwarded and that
 `CORRELATE_REQUESTS` is on.
 
-**Dashboard variables offer no choices.** They are driven by label values, so a
-label this deployment never set has nothing to list. Set `AEM_ENV_ID` and
-re-deploy; data already in Loki keeps the labels it was written with.
+**The AEM environment list or panels are empty.** Check the Loki data source
+and the **Service** variable. If the logs have no `aem_env_id` label, set the
+Terraform `aem_env_id` or CloudFormation `AemEnvId` input and redeploy. Only
+newly shipped logs get the label; data already in Loki does not change.
 
 **The function times out.** One object is a whole hour or day of logs. Raise
 `timeout_seconds` towards the 900 s Lambda maximum, and `memory_mb` with it,

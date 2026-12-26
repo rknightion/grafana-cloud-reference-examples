@@ -148,10 +148,11 @@ it with a partial configuration: the S3 API replaces the whole configuration on 
 
 ### Import the dashboards
 
-Upload `dashboards/*.json` through *Dashboards -> New -> Import*, then set the **Service**, **AEM
-environment** and **AEM tier** variables at the top. They are driven by label values, so an
-environment that did not set `aem_env_id` offers nothing for that variable, which is why it is
-worth setting even with a single environment.
+After step 2 of the next section, upload both files in `dashboards/` through
+*Dashboards -> New -> Import*. On each dashboard, select your **Loki data source**, then set
+**Service**, **AEM environment** and **AEM tier**. The dashboards require the `aem_env_id` label
+even for a single environment: the **All** filter still excludes logs without that label. Set
+`aem_env_id` in Terraform or `AemEnvId` in CloudFormation before shipping logs.
 
 ## Check it worked
 
