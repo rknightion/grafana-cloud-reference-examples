@@ -171,6 +171,7 @@ def test_slow_members_do_not_delay_healthy_export(
         "secretsmanager": _Secrets(),
     }
     with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
+        monkeypatch.setattr(handler, "_AUDIT_RESERVE_MS", 800)
         monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400, raising=False)
         monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.4 if stalled_lookup else 0.1)
         deadline = monotonic() + 1.5

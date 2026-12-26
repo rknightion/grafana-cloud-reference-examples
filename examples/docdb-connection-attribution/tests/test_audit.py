@@ -59,7 +59,8 @@ def test_an_interrupted_read_resumes_the_same_window(ddb: FakeDynamoDB) -> None:
         store,
         "g",
         backfill_minutes=60,
-        time_left_ms=lambda: 1_000,
+        # Enough budget for page 0, then below the reserve before page 1.
+        time_left_ms=lambda: 1_000 if ddb.items else 60_000,
         now_ms=lambda: NOW,
     )
     assert not first.complete

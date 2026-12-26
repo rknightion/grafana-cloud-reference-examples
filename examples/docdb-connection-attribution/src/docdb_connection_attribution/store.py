@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import random
 import time
-from collections.abc import Iterable, Mapping
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -43,7 +43,8 @@ class Checkpoint:
     """Where the next audit read starts.
 
     ``resume_*`` is set only when a run ran out of time mid-window: the next run continues that
-    exact window from its page token rather than starting a new one and skipping the rest.
+    exact window from its saved page token (or page 0 when ``resume_token`` is None) rather than
+    starting a new one and skipping the rest.
     """
 
     next_start_ms: int | None = None
@@ -116,18 +117,122 @@ class AttributionStore:
             if _error_code(exc) != "ConditionalCheckFailedException":
                 raise
 
-    def record_page(self, mappings: Mapping[tuple[str, str], tuple[int, str]]) -> None:
-        """Wait for all distinct socket writes before the caller advances the audit token."""
-        if not mappings:
-            return
+    def _filter_unwritten(
+        self,
+        pool: ThreadPoolExecutor,
+        chunk: list[tuple[tuple[str, str], tuple[int, str]]],
+        remaining_s: Callable[[], float] | None,
+    ) -> list[tuple[tuple[str, str], tuple[int, str]]] | None:
+        """Return entries not yet stored with an equal or newer timestamp, or None on timeout."""
+        by_pk: dict[str, tuple[int, tuple[tuple[str, str], tuple[int, str]]]] = {}
+        for entry in chunk:
+            (instance, client), (ts_ms, _) = entry
+            by_pk[mapping_key(instance, client)] = (ts_ms, entry)
+        request = {
+            self._table: {
+                "Keys": [{"pk": {"S": pk}} for pk in by_pk],
+                "ConsistentRead": True,
+            }
+        }
+        try:
+            if remaining_s is not None:
+                budget = remaining_s()
+                if budget <= 0:
+                    return None
+                resp = pool.submit(self._client.batch_get_item, RequestItems=request).result(
+                    timeout=budget
+                )
+            else:
+                resp = self._client.batch_get_item(RequestItems=request)
+        except TimeoutError:
+            if remaining_s is None:
+                raise
+            return None
+        except ClientError as exc:
+            if _error_code(exc) not in _THROTTLE_CODES:
+                raise
+            # Throttled pre-check: fall back to conditional writes rather than skipping anything.
+            return chunk
 
-        def write(entry: tuple[tuple[str, str], tuple[int, str]]) -> None:
+        already_current: set[str] = set()
+        for item in resp.get("Responses", {}).get(self._table, []):
+            pk = item.get("pk", {}).get("S")
+            raw_ts = item.get("ts", {}).get("N")
+            if (
+                pk is not None
+                and pk in by_pk
+                and raw_ts is not None
+                and int(raw_ts) >= by_pk[pk][0]
+            ):
+                already_current.add(pk)
+        return [entry for pk, (_, entry) in by_pk.items() if pk not in already_current]
+
+    def record_page(
+        self,
+        mappings: Mapping[tuple[str, str], tuple[int, str]],
+        *,
+        remaining_s: Callable[[], float] | None = None,
+    ) -> bool:
+        """Persist distinct socket mappings before the budget expires.
+
+        Returns True once every mapping on the page is stored (including any already present
+        with an equal or newer timestamp), or False if the time budget expired first so the
+        caller can keep the page token and resume without losing or repeating written entries.
+        """
+        if not mappings:
+            return True
+        if remaining_s is not None and remaining_s() <= 0:
+            return False
+
+        def write(entry: tuple[tuple[str, str], tuple[int, str]]) -> bool:
+            if remaining_s is not None and remaining_s() <= 0:
+                return False
             (instance, client), (ts_ms, user) = entry
             self.record(instance, client, user, ts_ms)
+            return True
 
-        with ThreadPoolExecutor(max_workers=_WRITE_WORKERS) as pool:
-            for _ in pool.map(write, mappings.items(), buffersize=_WRITE_WORKERS):
-                pass  # Consume the results so that a failed write prevents a checkpoint advance.
+        items = list(mappings.items())
+        pool = ThreadPoolExecutor(max_workers=_WRITE_WORKERS)
+        complete = False
+        try:
+            for offset in range(0, len(items), _BATCH_GET_LIMIT):
+                chunk = items[offset : offset + _BATCH_GET_LIMIT]
+                to_write = self._filter_unwritten(pool, chunk, remaining_s)
+                if to_write is None:
+                    return False
+                if not to_write:
+                    continue
+                entries = iter(to_write)
+                next_entry: tuple[tuple[str, str], tuple[int, str]] | None = None
+                jobs: set[Future[bool]] = set()
+                while True:
+                    while len(jobs) < _WRITE_WORKERS:
+                        if next_entry is None:
+                            next_entry = next(entries, None)
+                        if next_entry is None:
+                            break
+                        if remaining_s is not None and remaining_s() <= 0:
+                            return False
+                        jobs.add(pool.submit(write, next_entry))
+                        next_entry = None
+                    if not jobs:
+                        break
+                    budget = None if remaining_s is None else max(0.0, remaining_s())
+                    done, jobs = wait(jobs, timeout=budget, return_when=FIRST_COMPLETED)
+                    if not done:
+                        return False
+                    incomplete = False
+                    for job in done:
+                        if not job.result():
+                            incomplete = True
+                    if incomplete:
+                        return False
+            complete = True
+            return True
+        finally:
+            # An unfinished write must not consume the export reserve; the next run skips
+            # whatever succeeded and retries the rest.
+            pool.shutdown(wait=complete or remaining_s is None, cancel_futures=True)
 
     def lookup(
         self, keys: Iterable[tuple[str, str]], *, deadline: float | None = None

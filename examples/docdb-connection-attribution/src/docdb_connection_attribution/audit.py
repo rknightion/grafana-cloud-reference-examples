@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -66,12 +67,12 @@ def ingest(
 ) -> IngestResult:
     """Read new authenticate events, stopping early to leave ``reserve_ms`` for the export.
 
-    A run that stops early saves its page token, and the next run finishes the same window
-    before starting a new one, so a first-run backfill of a busy cluster spreads over several
-    runs instead of timing out.
+    A run that stops early saves its window and page token, and the next run finishes the same
+    window before starting a new one, so a first-run backfill or a slow page spreads over
+    several runs instead of timing out.
     """
     checkpoint = store.load_checkpoint()
-    if checkpoint.resume_token and checkpoint.resume_start_ms and checkpoint.resume_end_ms:
+    if checkpoint.resume_start_ms is not None and checkpoint.resume_end_ms is not None:
         start, end, token = (
             checkpoint.resume_start_ms,
             checkpoint.resume_end_ms,
@@ -79,48 +80,75 @@ def ingest(
         )
     else:
         end = now_ms()
-        start = checkpoint.next_start_ms or end - backfill_minutes * 60_000
+        start = (
+            checkpoint.next_start_ms
+            if checkpoint.next_start_ms is not None
+            else end - backfill_minutes * 60_000
+        )
         token = None
+
+    def budget_s() -> float:
+        return max(0.0, (time_left_ms() - reserve_ms) / 1_000)
 
     latest: dict[tuple[str, str], tuple[int, str]] = {}
     events = 0
-    while True:
-        kwargs: dict[str, Any] = {
-            "logGroupName": log_group,
-            "startTime": start,
-            "endTime": end,
-            "filterPattern": AUTHENTICATE_PATTERN,
-        }
-        if token:
-            kwargs["nextToken"] = token
-        page = logs.filter_log_events(**kwargs)
-        pending: dict[tuple[str, str], tuple[int, str]] = {}
-        for event in page.get("events", []):
-            parsed = parse_event(event.get("message", ""))
-            if parsed is None:
-                continue
-            events += 1
-            remote, user, ts = parsed
-            key = (str(event.get("logStreamName", "")), remote)
-            if key not in latest or ts > latest[key][0]:
-                latest[key] = pending[key] = (ts, user)
-        # Only resume past this page once all of its mapping writes have finished.
-        store.record_page(pending)
-        token = page.get("nextToken")
-        if not token or time_left_ms() <= reserve_ms:
-            break
+    saw_page = False
+    complete = False
+    logs_pool = ThreadPoolExecutor(max_workers=1)
+    logs_timed_out = False
+    try:
+        while True:
+            budget = budget_s()
+            if budget <= 0:
+                break
+            kwargs: dict[str, Any] = {
+                "logGroupName": log_group,
+                "startTime": start,
+                "endTime": end,
+                "filterPattern": AUTHENTICATE_PATTERN,
+            }
+            if token:
+                kwargs["nextToken"] = token
+            try:
+                page = logs_pool.submit(logs.filter_log_events, **kwargs).result(timeout=budget)
+            except TimeoutError:
+                logs_timed_out = True
+                break
+            saw_page = True
+            pending: dict[tuple[str, str], tuple[int, str]] = {}
+            for event in page.get("events", []):
+                parsed = parse_event(event.get("message", ""))
+                if parsed is None:
+                    continue
+                events += 1
+                remote, user, ts = parsed
+                key = (str(event.get("logStreamName", "")), remote)
+                if key not in latest or ts > latest[key][0]:
+                    latest[key] = pending[key] = (ts, user)
+            # Only resume past this page once all of its mapping writes have finished.
+            if not store.record_page(pending, remaining_s=budget_s):
+                break
+            token = page.get("nextToken")
+            if not token:
+                complete = True
+                break
+            if budget_s() <= 0:
+                break
+    finally:
+        # A stalled FilterLogEvents call cannot be cancelled, so do not let it consume the reserve.
+        logs_pool.shutdown(wait=not logs_timed_out, cancel_futures=True)
 
-    complete = token is None
     if complete:
         store.save_checkpoint(Checkpoint(next_start_ms=max(start, end - OVERLAP_MS)))
     else:
-        store.save_checkpoint(
-            Checkpoint(
+        if saw_page:
+            resume = Checkpoint(
                 next_start_ms=checkpoint.next_start_ms,
                 resume_start_ms=start,
                 resume_end_ms=end,
                 resume_token=token,
             )
-        )
+            if resume != checkpoint:
+                store.save_checkpoint(resume)
         _LOG.warning("audit read incomplete, resuming next run", window_start_ms=start)
     return IngestResult(events=events, mappings=len(latest), complete=complete)
