@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -200,6 +201,89 @@ def _ignore(directory: str, names: list[str]) -> set[str]:
 
 def copy_tree(source: Path, target: Path) -> None:
     shutil.copytree(source, target, ignore=_ignore, dirs_exist_ok=True)
+
+
+def _collect_copied_tree_paths(
+    source_dir: Path,
+    target_prefix: str,
+    *,
+    excluded_root_files: frozenset[str] = frozenset(),
+) -> set[str]:
+    """Return bundle-relative file and directory paths that `copy_tree` emits."""
+    paths: set[str] = {target_prefix}
+    for root, dirs, files in os.walk(source_dir):
+        rel_root = Path(root).relative_to(source_dir)
+        ignored_dirs = _ignore(root, dirs)
+        dirs[:] = sorted(d for d in dirs if d not in ignored_dirs)
+        ignored_files = _ignore(root, files)
+        for dirname in dirs:
+            paths.add(f"{target_prefix}/{(rel_root / dirname).as_posix()}")
+        for filename in sorted(files):
+            if filename in ignored_files:
+                continue
+            rel = (rel_root / filename).as_posix()
+            if rel in excluded_root_files:
+                continue
+            paths.add(f"{target_prefix}/{rel}")
+    return paths
+
+
+def packaged_bundle_paths(
+    example_dir: Path,
+    manifest: dict[str, Any],
+    *,
+    common_tf_modules: Path = COMMON_TF_MODULES,
+) -> set[str]:
+    """Return every bundle-relative file and directory path shipped in the zip."""
+    paths: set[str] = {".", "LICENSE", "MANIFEST.json"}
+    if (example_dir / "README.md").is_file():
+        paths.add("README.md")
+
+    deliverable = manifest.get("deliverable")
+    if deliverable == "lambda-zip":
+        paths.add("lambda.zip")
+
+    iac = manifest.get("iac") or {}
+    tf_rel = iac.get("terraform") or "terraform"
+    tf_dir = example_dir / str(tf_rel)
+    if tf_dir.is_dir():
+        paths |= _collect_copied_tree_paths(
+            tf_dir,
+            "terraform",
+            excluded_root_files=frozenset({".terraform.lock.hcl", "terraform.tfvars"}),
+        )
+        if deliverable == "lambda-zip":
+            paths.add("terraform/lambda.zip")
+        for tf_file in sorted(tf_dir.glob("*.tf")):
+            for match in _MODULE_SOURCE.finditer(tf_file.read_text(encoding="utf-8")):
+                module = match.group("module")
+                module_source = common_tf_modules / module
+                if module_source.is_dir():
+                    paths.add("terraform/modules")
+                    paths |= _collect_copied_tree_paths(
+                        module_source,
+                        f"terraform/modules/{module}",
+                        excluded_root_files=frozenset({".terraform.lock.hcl"}),
+                    )
+
+    cfn_rel = iac.get("cloudformation")
+    if cfn_rel:
+        cfn_source = example_dir / str(cfn_rel)
+        if cfn_source.is_file():
+            paths.add("cloudformation")
+            paths.add(f"cloudformation/{cfn_source.name}")
+            if (cfn_source.parent / "parameters.example.json").is_file():
+                paths.add("cloudformation/parameters.example.json")
+
+    dashboards_dir = example_dir / "dashboards"
+    if dashboards_dir.is_dir():
+        dashboard_files = sorted(path for path in dashboards_dir.glob("*.json") if path.is_file())
+        if dashboard_files:
+            paths.add("dashboards")
+            for path in dashboard_files:
+                paths.add(f"dashboards/{path.name}")
+
+    return paths
 
 
 def sha256_of(path: Path) -> str:

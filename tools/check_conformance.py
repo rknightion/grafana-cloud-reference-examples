@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import package_example
 import yaml
 from jsonschema import Draft202012Validator
 
@@ -258,6 +259,16 @@ REQUIRED_README_HEADINGS = (
 _MARKDOWN_LINK = re.compile(r"\]\(\s*<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 
 
+def _normalized_relative_link_path(target: str) -> str | None:
+    """Normalised relative path for a markdown link, or None for URLs/anchors."""
+    if "://" in target or target.startswith(("#", "mailto:", "/")):
+        return None
+    path = target.split("#", 1)[0].split("?", 1)[0]
+    if not path:
+        return None
+    return posixpath.normpath(path)
+
+
 def _escapes_example_directory(target: str) -> bool:
     """True when a markdown link target resolves outside the example directory.
 
@@ -265,12 +276,8 @@ def _escapes_example_directory(target: str) -> bool:
     relative to the README's own directory, which is where it sits in the
     released bundle.
     """
-    if "://" in target or target.startswith(("#", "mailto:", "/")):
-        return False
-    path = target.split("#", 1)[0].split("?", 1)[0]
-    if not path:
-        return False
-    return posixpath.normpath(path).startswith("..")
+    norm = _normalized_relative_link_path(target)
+    return norm is not None and (norm == ".." or norm.startswith("../"))
 
 
 _TF_OUTPUT = re.compile(r'^output\s+"([a-z0-9_]+)"', re.MULTILINE)
@@ -316,15 +323,31 @@ def check_readme(example_dir: Path, manifest: dict[str, Any], report: Report) ->
                 f"terraform/ does not declare. Declared: {sorted(declared) or 'none'}",
             )
 
+    packaged = (
+        package_example.packaged_bundle_paths(example_dir, manifest)
+        if manifest.get("status") != "planned"
+        else None
+    )
     for match in _MARKDOWN_LINK.finditer(text):
-        if not _escapes_example_directory(match.group(1)):
+        target = match.group(1)
+        norm = _normalized_relative_link_path(target)
+        if norm is None:
             continue
-        report.fail(
-            where,
-            f"link {match.group(1)!r} climbs out of the example directory, so it is "
-            f"broken in the released zip - that bundle holds one README and no "
-            f"docs/. Use an https:// link to the published repository, or inline it.",
-        )
+        if norm == ".." or norm.startswith("../"):
+            report.fail(
+                where,
+                f"link {target!r} climbs out of the example directory, so it is "
+                f"broken in the released zip - that bundle holds one README and no "
+                f"docs/. Use an https:// link to the published repository, or inline it.",
+            )
+            continue
+        if packaged is not None and norm not in packaged:
+            report.fail(
+                where,
+                f"link {target!r} resolves to {norm!r}, which is not in the "
+                f"packaged release zip. Ship the file in the bundle, use an https:// "
+                f"link to the published repository, or drop the link.",
+            )
 
 
 # The root README's example table claims the manifests are the source of truth.

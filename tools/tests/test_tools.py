@@ -1110,3 +1110,63 @@ class TestRuntimeAndArchitectureAgreement:
         conformance.check_runtime_agreement(example_dir, manifest, rules, report)
         assert not report.ok
         assert any("architecture" in f.lower() for f in report.failures)
+
+
+class TestPackagedBundlePaths:
+    def test_packaged_bundle_paths_matches_built_archive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The conformance path index must match what `package_example.package` ships."""
+        modules_dir = tmp_path / "common-modules"
+        (modules_dir / "demo-mod").mkdir(parents=True)
+        (modules_dir / "demo-mod" / "main.tf").write_text("", encoding="utf-8")
+        (modules_dir / "demo-mod" / ".terraform.lock.hcl").write_text("", encoding="utf-8")
+
+        example_dir = tmp_path / "an-example"
+        for sub, name, content in (
+            ("src/an_example", "handler.py", "def lambda_handler(e, c): return {}\n"),
+            ("dev", "loadgen.py", "print('x')\n"),
+            (
+                "terraform",
+                "main.tf",
+                'module "demo" {\n  source = "../../../common/terraform/modules/demo-mod"\n}\n',
+            ),
+            ("terraform", "terraform.tfvars", "secret = 1\n"),
+            ("terraform", ".terraform.lock.hcl", ""),
+            ("cloudformation", "template.yaml", "Resources: {}\n"),
+            ("cloudformation", "parameters.example.json", "[]\n"),
+            ("cloudformation", "extra.yaml", "Resources: {}\n"),
+            ("dashboards", "overview.json", "{}\n"),
+            ("dashboards", "notes.md", "notes\n"),
+        ):
+            target = example_dir / sub / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+        (example_dir / "README.md").write_text("# Example\n", encoding="utf-8")
+        (example_dir / "pyproject.toml").write_text(
+            '[project]\nname = "an-example"\nversion = "0.1.0"\n', encoding="utf-8"
+        )
+        manifest: dict[str, Any] = {
+            "name": "an-example",
+            "status": "alpha",
+            "deliverable": "lambda-zip",
+            "runtime": {"identifier": "python3.15", "architecture": "arm64"},
+            "lambda": {"handler": "an_example.handler.lambda_handler", "package_root": "src"},
+            "iac": {"terraform": "terraform", "cloudformation": "cloudformation/template.yaml"},
+        }
+
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
+        monkeypatch.setattr(packager, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(packager, "_install_third_party", lambda _ex, _dir: None)
+        monkeypatch.setattr(packager, "COMMON_TF_MODULES", modules_dir)
+
+        archive = packager.package(packager.Example(example_dir, manifest), tmp_path / "dist")
+        prefix = "an-example-0.1.0/"
+        with zipfile.ZipFile(archive) as handle:
+            actual = {name.removeprefix(prefix).rstrip("/") for name in handle.namelist()}
+
+        expected = packager.packaged_bundle_paths(
+            example_dir, manifest, common_tf_modules=modules_dir
+        ) - {"."}
+        assert actual == expected

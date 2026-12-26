@@ -314,7 +314,7 @@ Terraform variable and CloudFormation parameter. Prefer changing it there.
 With the default `LINE_CONTENT=raw`, log lines retain any client IP addresses
 even when you set `DROP_CLIENT_IP=true`. To filter the text, apply your filter
 to `record.message` when `build()` sets `LogEntry.line` in
-[handler.py](src/adobe_aem/handler.py).
+[handler.py](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/adobe-aem/src/adobe_aem/handler.py).
 
 Leave `SOURCE_KEY_SUFFIX` empty unless the bucket holds more than AEM logs:
 Adobe gzips some log types and not others, so any single suffix silently excludes
