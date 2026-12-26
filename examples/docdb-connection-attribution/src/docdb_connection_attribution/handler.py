@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from time import monotonic
 from typing import Any, cast
 
 import boto3
 from botocore.config import Config as BotoConfig
+from pymongo import timeout
 from pymongo.errors import PyMongoError
 
 from grafana_cloud_common import ConfigError, configure, get_logger, sample_debug
@@ -26,20 +28,32 @@ from .docdb import (
     SecretsSender,
     docdb_credentials,
     fetch_ca_bundle,
-    instance_endpoints,
+    poll_instances,
 )
 from .export import export_snapshot
 from .store import AttributionStore, DynamoDBSender
 
 configure()
 _LOG = get_logger(__name__)
+_EXPORT_TIMEOUT_S = 10.0
+# Leave time for attribution, short role reads and the exporter after polling.
+_EXPORT_RESERVE_MS = 12_000
 
 CONFIG = Config.from_env()
 # Standard retry mode backs off on FilterLogEvents throttling, whose quota is shared across
 # the whole account and region.
 _BOTO = BotoConfig(retries={"mode": "standard", "max_attempts": 5})
 LOGS = cast(LogsSender, boto3.client("logs", config=_BOTO))
-RDS = cast(RdsSender, boto3.client("rds", config=_BOTO))
+# Bound discovery calls too: a running SDK call cannot be cancelled by the polling pool.
+RDS = cast(
+    RdsSender,
+    boto3.client(
+        "rds",
+        config=BotoConfig(
+            connect_timeout=2, read_timeout=3, retries={"mode": "standard", "total_max_attempts": 2}
+        ),
+    ),
+)
 STORE = AttributionStore(
     cast(DynamoDBSender, boto3.client("dynamodb", config=_BOTO)),
     CONFIG.table_name,
@@ -70,34 +84,14 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
         time_left_ms=context.get_remaining_time_in_millis,
     )
 
+    deadline = monotonic() + (context.get_remaining_time_in_millis() - _EXPORT_RESERVE_MS) / 1_000
+    snapshots, failures = poll_instances(RDS, CONFIG.cluster_id, LISTER, deadline=deadline)
+    failed = list(failures)
+    for instance, cause in failures.items():
+        _LOG.error("could not list connections", instance=instance, cause=cause)
+
     counts: Counter[SeriesKey] = Counter()
-    failed: list[str] = []
-    roles: list[UserRole] | None = None
-    roles_denied = False
-    for instance, host in instance_endpoints(RDS, CONFIG.cluster_id):
-        try:
-            conns = LISTER.open_connections(host)
-        except PyMongoError as exc:
-            # One unreachable instance should not blank the other instances' series.
-            _LOG.error("could not list connections", instance=instance, cause=str(exc))
-            LISTER.forget(host)
-            failed.append(instance)
-            continue
-        if roles is None and not roles_denied:
-            # Users and roles are cluster-wide, so the first reachable instance answers for all.
-            try:
-                found = LISTER.users(host)
-            except PyMongoError as exc:
-                _LOG.warning("could not read user roles", instance=instance, cause=str(exc))
-                found = None
-            else:
-                if found is None:
-                    roles_denied = True
-                    _LOG.warning(
-                        "user roles skipped: the DocumentDB user lacks the viewUser action on admin"
-                    )
-            if found is not None:
-                roles = user_roles(found)
+    for instance, (_, conns) in snapshots.items():
         users = STORE.lookup((instance, str(c.get("client"))) for c in conns if c.get("client"))
         counts += group_connections(
             instance,
@@ -105,6 +99,27 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
             _lookup(instance, users),
             include_client_address=CONFIG.include_client_address,
         )
+
+    roles: list[UserRole] = []
+    for instance, (host, _) in snapshots.items():
+        role_budget = context.get_remaining_time_in_millis() / 1_000 - _EXPORT_TIMEOUT_S
+        if role_budget <= 0:
+            break
+        # Roles are cluster-wide and optional. Read them after attribution, with only the
+        # time still available before the export reserve.
+        try:
+            with timeout(min(role_budget, 10.0)):
+                found = LISTER.users(host)
+        except PyMongoError as exc:
+            _LOG.warning("could not read user roles", instance=instance, cause=str(exc))
+            continue
+        if found is None:
+            _LOG.warning(
+                "user roles skipped: the DocumentDB user lacks the viewUser action on admin"
+            )
+        else:
+            roles = user_roles(found)
+        break
 
     credential = GRAFANA.resolve()
     tenant = CONFIG.grafana_tenant_id or credential.tenant_id
@@ -119,15 +134,16 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
         token=credential.token,
         cluster=CONFIG.cluster_id,
         counts=counts,
-        roles=roles or [],
+        roles=roles,
         audit_events=ingested.events,
+        timeout_s=_EXPORT_TIMEOUT_S,
     )
 
     summary = {
         "connections": sum(counts.values()),
         "active": sum(n for k, n in counts.items() if k.state == ACTIVE),
         "unattributed": sum(n for k, n in counts.items() if k.user == UNATTRIBUTED),
-        "role_grants": len(roles or []),
+        "role_grants": len(roles),
         "series": len(counts),
         "audit_events": ingested.events,
         "audit_complete": ingested.complete,
