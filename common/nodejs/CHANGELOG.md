@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.1...common-nodejs-v0.2.2) (2026-12-27)
+
+
+### Bug fixes
+
+* classify failed object deliveries without echoing payloads ([#316](https://github.com/rknightion/grafana-cloud-reference-examples/issues/316)) ([0aef219](https://github.com/rknightion/grafana-cloud-reference-examples/commit/0aef219ad8d4cc2d958d8fbbf5819c1438f02a0b))
+* **common-nodejs:** fail direct delivery invocations on object errors and timeouts ([#343](https://github.com/rknightion/grafana-cloud-reference-examples/issues/343)) ([665420a](https://github.com/rknightion/grafana-cloud-reference-examples/commit/665420a1a25c9279ea753546f88f7e3481f8927f))
+* **common:** force credential refresh on Loki 401/403 retry after secret rotation ([#345](https://github.com/rknightion/grafana-cloud-reference-examples/issues/345)) ([b8ab63a](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b8ab63a9c097193c7a9dde842e5f986065ee52f3))
+* **credentials:** accept access_policy_token in Python and Node.js secret parsers ([#333](https://github.com/rknightion/grafana-cloud-reference-examples/issues/333)) ([b8f2713](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b8f2713ca2d38cbf5cbe20e6134574a50d807d66))
+
 ## [0.2.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.0...common-nodejs-v0.2.1) (2026-12-26)
 
 
