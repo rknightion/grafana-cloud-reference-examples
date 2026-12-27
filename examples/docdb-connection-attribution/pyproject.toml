@@ -10,7 +10,7 @@ license = "Apache-2.0"
 # `just package docdb-connection-attribution`, not installed from an index. boto3 is bundled
 # rather than taken from the Lambda runtime, for the reason generic-s3 gives.
 dependencies = [
-  "grafana-cloud-common",
+  "grafana-cloud-common>=0.3.1",
   "boto3>=1.40.0",
   "pymongo>=4.15,<5",
   "opentelemetry-sdk>=1.37,<2",

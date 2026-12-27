@@ -119,6 +119,12 @@ package name:
 package-all:
     uv run --locked python tools/package_example.py --all --out-dir {{ DIST_DIR }}
 
+# Fan out released common/ library versions to consuming examples.
+[group('release')]
+[positional-arguments]
+fanout-common *args:
+    uv run --locked python tools/fanout_common_release.py "$@"
+
 # Scaffold a new example from the template. Usage: just new-example my-thing python
 [group('gen')]
 new-example name runtime="python":

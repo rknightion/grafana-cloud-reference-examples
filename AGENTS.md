@@ -220,7 +220,10 @@ feat(generic-s3): stream gzipped objects without buffering
 fix(common-python): retry Loki 429 with the Retry-After delay
 ```
 
-A change to `common/` fans out as a minor bump on every consuming example.
+A release of `common-python` or `common-nodejs` fans out via `.github/workflows/release.yml` as a
+dependency bump (`deps:`) on every consuming example, so release-please cuts updated bundles for
+every consumer. Every non-planned example that vendors a shared library must declare a `>=X.Y.Z`
+dependency floor on it (`just lint` checks).
 
 ## Local conventions
 
