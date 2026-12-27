@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.3...adobe-aem-v0.5.0) (2026-12-27)
+
+
+### Features
+
+* **release:** fan out shared common library releases to example bundles ([#352](https://github.com/rknightion/grafana-cloud-reference-examples/issues/352)) ([ff0b4a1](https://github.com/rknightion/grafana-cloud-reference-examples/commit/ff0b4a14b0eaa650c72e562449171072cce7846f))
+
+
+### Dependencies
+
+* vendor common-python 0.3.2 ([#360](https://github.com/rknightion/grafana-cloud-reference-examples/issues/360)) ([a879015](https://github.com/rknightion/grafana-cloud-reference-examples/commit/a8790153acbffd40c9cdcd05ea43a010ee1eb9e7))
+
 ## [0.4.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.2...adobe-aem-v0.4.3) (2026-12-27)
 
 
