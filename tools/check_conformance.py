@@ -256,7 +256,113 @@ REQUIRED_README_HEADINGS = (
 # Every markdown link target, so each one can be normalised before judging it.
 # Matching a leading `../` directly was not enough: `./../../docs/x.md` and
 # `<../../docs/x.md>` both escape and neither starts with `../`.
-_MARKDOWN_LINK = re.compile(r"\]\(\s*<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+_MARKDOWN_LINK = re.compile(
+    r"\]\(\s*(?:<([^<>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?\s*\)"
+)
+_MARKDOWN_REF_DEF = re.compile(
+    r"^ {0,3}\[(?!\^)((?:[^\[\]\\\n]|\\.)+)\]:[ \t]*(?:\n[ \t]*)?"
+    r"(?:<([^<>\n]+)>|([^\s<>]+))(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$",
+    re.MULTILINE,
+)
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_BLANK_LINE_BREAK = re.compile(r"\n[ \t]*\n")
+
+
+def _strip_fenced_code_blocks(text: str) -> str:
+    """Blank out fenced code block lines so code examples are not parsed as links."""
+    kept: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for line in text.splitlines():
+        if fence_char is None:
+            match = _FENCE_OPEN.match(line)
+            if match is not None:
+                marker, info = match.group(1), match.group(2)
+                # CommonMark: a backtick fence's info string cannot contain backticks.
+                if marker[0] == "~" or "`" not in info:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    kept.append("")
+                    continue
+            kept.append(line)
+        else:
+            if re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", line):
+                fence_char = None
+            kept.append("")
+    return "\n".join(kept)
+
+
+def _strip_inline_code_spans(text: str) -> str:
+    """Replace CommonMark inline backtick code spans with spaces."""
+    parts: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] != "`":
+            next_bt = text.find("`", i)
+            if next_bt == -1:
+                parts.append(text[i:])
+                break
+            parts.append(text[i:next_bt])
+            i = next_bt
+            continue
+
+        # Backslash-escaped backtick is literal text, not a code span opener.
+        backslashes = 0
+        pos = i - 1
+        while pos >= 0 and text[pos] == "\\":
+            backslashes += 1
+            pos -= 1
+        if backslashes % 2 == 1:
+            parts.append("`")
+            i += 1
+            continue
+
+        k = 1
+        while i + k < n and text[i + k] == "`":
+            k += 1
+
+        j = i + k
+        closing_end: int | None = None
+        while j < n:
+            if text[j] == "\n" and _BLANK_LINE_BREAK.match(text, j) is not None:
+                break
+            if text[j] == "`":
+                run = 1
+                while j + run < n and text[j + run] == "`":
+                    run += 1
+                if run == k:
+                    closing_end = j + run
+                    break
+                j += run
+            else:
+                j += 1
+
+        if closing_end is not None:
+            parts.append(" ")
+            i = closing_end
+        else:
+            parts.append(text[i : i + k])
+            i += k
+    return "".join(parts)
+
+
+def _iter_markdown_link_targets(text: str) -> list[str]:
+    """Extract inline and reference-style link targets outside code blocks and spans."""
+    stripped = _strip_inline_code_spans(_strip_fenced_code_blocks(text))
+    targets: list[str] = []
+    for match in _MARKDOWN_LINK.finditer(stripped):
+        target = match.group(1) or match.group(2)
+        if target:
+            targets.append(target)
+    for match in _MARKDOWN_REF_DEF.finditer(stripped):
+        if not match.group(1).strip():
+            continue
+        target = match.group(2) or match.group(3)
+        if target:
+            targets.append(target)
+    return targets
 
 
 def _normalized_relative_link_path(target: str) -> str | None:
@@ -328,8 +434,7 @@ def check_readme(example_dir: Path, manifest: dict[str, Any], report: Report) ->
         if manifest.get("status") != "planned"
         else None
     )
-    for match in _MARKDOWN_LINK.finditer(text):
-        target = match.group(1)
+    for target in _iter_markdown_link_targets(text):
         norm = _normalized_relative_link_path(target)
         if norm is None:
             continue
