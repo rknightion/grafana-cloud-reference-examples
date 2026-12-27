@@ -171,6 +171,7 @@ def test_slow_members_do_not_delay_healthy_export(
         "secretsmanager": _Secrets(),
     }
     with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
+        monkeypatch.setattr(handler, "_AUDIT_RESERVE_MS", 800)
         monkeypatch.setattr(handler, "_EXPORT_RESERVE_MS", 400, raising=False)
         monkeypatch.setattr(handler, "_EXPORT_TIMEOUT_S", 0.4 if stalled_lookup else 0.1)
         deadline = monotonic() + 1.5
@@ -323,6 +324,122 @@ def _run_after_audit(
     if should_poll:
         expected |= {"docdb.connections.open": [1], "docdb.user.role": [1]}
     assert metrics == expected
+
+
+def test_stalled_audit_write_honours_audit_reserve_and_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started, release, finished = Event(), Event(), Event()
+    sent: list[MetricsData] = []
+
+    class DynamoDB(FakeDynamoDB):
+        def put_item(self, **kw: Any) -> None:
+            pk = kw["Item"]["pk"]["S"]
+            if pk.endswith(":5001") and not started.is_set():
+                started.set()
+                try:
+                    release.wait(timeout=2)
+                    return  # Simulate the stalled write not landing before invocation exit.
+                finally:
+                    finished.set()
+            super().put_item(**kw)
+
+    class Rds:
+        def describe_db_clusters(self, **_: Any) -> dict[str, Any]:
+            return {"DBClusters": [{"DBClusterMembers": [{"DBInstanceIdentifier": "i1"}]}]}
+
+        def describe_db_instances(self, **_: Any) -> dict[str, Any]:
+            return {
+                "DBInstances": [{"DBInstanceStatus": "available", "Endpoint": {"Address": "i1"}}]
+            }
+
+    class Mongo:
+        def __init__(self, **_: Any) -> None:
+            self.admin = self
+
+        def aggregate(self, _: Any) -> list[dict[str, Any]]:
+            return [
+                {"client": "192.0.2.10:5000", "active": False},
+                {"client": "192.0.2.10:5001", "active": False},
+                {"client": "192.0.2.10:5002", "active": False},
+            ]
+
+        def command(self, *_: Any) -> dict[str, Any]:
+            return {"users": [{"user": "u0", "roles": [{"role": "read", "db": "app"}]}]}
+
+    class Exporter:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def export(self, data: MetricsData) -> MetricExportResult:
+            sent.append(data)
+            return MetricExportResult.SUCCESS
+
+        def shutdown(self) -> None:
+            pass
+
+    ddb = DynamoDB()
+    pages = [
+        [
+            auth_event("i1", "192.0.2.10:5000", "u0", 1),
+            auth_event("i1", "192.0.2.10:5001", "u1", 2),
+        ],
+        [auth_event("i1", "192.0.2.10:5002", "u2", 3)],
+    ]
+    clients = {
+        "logs": FakeLogs(pages),
+        "dynamodb": ddb,
+        "rds": Rds(),
+        "secretsmanager": _Secrets(),
+    }
+    with _load_handler(monkeypatch, tmp_path, clients, Mongo, Exporter) as handler:
+        deadline = monotonic() + 20.3
+
+        class Context:
+            aws_request_id = "test"
+            function_name = "test"
+            function_version = "test"
+            memory_limit_in_mb = "128"
+
+            def get_remaining_time_in_millis(self) -> int:
+                return int((deadline - monotonic()) * 1_000)
+
+        try:
+            first = handler.lambda_handler({}, Context())
+            assert not first["audit_complete"]
+            assert started.is_set()
+            assert not finished.is_set(), (
+                "lambda_handler waited for a stalled audit write past the export reserve"
+            )
+            assert len(sent) == 1
+            checkpoint = ddb.items["checkpoint"]
+            assert "resume_start_ms" in checkpoint
+            assert "resume_end_ms" in checkpoint
+            assert "resume_token" not in checkpoint
+        finally:
+            release.set()
+            if started.is_set():
+                assert finished.wait(timeout=3)
+
+        # Next invocation has plenty of time, resumes page 0, and attributes all three sockets.
+        deadline = monotonic() + 60.0
+        second = handler.lambda_handler({}, Context())
+        assert second["audit_complete"]
+        assert second["unattributed"] == 0
+        assert second["connections"] == 3
+        assert "resume_start_ms" not in ddb.items["checkpoint"]
+        assert "resume_token" not in ddb.items["checkpoint"]
+
+    points = {
+        point.attributes["docdb.user"]: point.value
+        for resource in sent[-1].resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "docdb.connections.open" and isinstance(metric.data, Gauge)
+        for point in metric.data.data_points
+        if point.attributes is not None
+    }
+    assert points == {"u0": 1, "u1": 1, "u2": 1}
 
 
 @pytest.mark.parametrize(

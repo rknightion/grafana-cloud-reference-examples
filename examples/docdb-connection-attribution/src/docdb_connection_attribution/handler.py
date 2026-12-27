@@ -46,6 +46,8 @@ _LOG = get_logger(__name__)
 _EXPORT_TIMEOUT_S = 10.0
 # Leave time for attribution, short role reads and the exporter after polling.
 _EXPORT_RESERVE_MS = 12_000
+# Leave time for polling, attribution, short role reads and the exporter after audit.
+_AUDIT_RESERVE_MS = 20_000
 
 CONFIG = Config.from_env()
 # Standard retry mode backs off on FilterLogEvents throttling, whose quota is shared across
@@ -90,6 +92,7 @@ def lambda_handler(event: dict[str, Any], context: LambdaContext) -> dict[str, A
         CONFIG.audit_log_group,
         backfill_minutes=CONFIG.audit_backfill_minutes,
         time_left_ms=context.get_remaining_time_in_millis,
+        reserve_ms=_AUDIT_RESERVE_MS,
     )
 
     remaining_ms = context.get_remaining_time_in_millis()
