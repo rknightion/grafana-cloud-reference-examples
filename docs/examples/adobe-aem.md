@@ -54,9 +54,8 @@ function code and wire S3 events differently.
 
 2. **Your Cloud Manager program and environment ids.** They look like `p12345` and `e67890`. If you
    cannot find them in Cloud Manager, read them off any pod name in the logs - the format is
-   `cm-p12345-e67890-aem-author-<hash>-<pod>`. The shipped dashboards require `aem_env_id`
-   (Terraform) or `AemEnvId` (CloudFormation) even for a single environment, because their **All**
-   filter excludes logs without that label.
+   `cm-p12345-e67890-aem-author-<hash>-<pod>`. The dashboards require an environment label even
+   for a single environment. See [Import the dashboards](#import-the-dashboards).
 
 3. **An example object key from the bucket.** You will very likely need to set `key_pattern`, so
    look at a real key first: `aws s3 ls s3://your-aem-log-bucket/ --recursive | head`. See
@@ -166,7 +165,9 @@ After step 2 of the next section, upload both files in `dashboards/` through
 *Dashboards -> New -> Import*. On each dashboard, select your **Loki data source**, then set
 **Service**, **AEM environment** and **AEM tier**. The dashboards require the `aem_env_id` label
 even for a single environment: the **All** filter still excludes logs without that label. Set
-`aem_env_id` in Terraform or `AemEnvId` in CloudFormation before shipping logs.
+`aem_env_id` in Terraform or `AemEnvId` in CloudFormation before shipping logs, or configure
+the object key pattern to capture `env_id`. A value captured from the key takes precedence over
+the deployment setting. The default key pattern does not capture an environment id.
 
 ## Check it worked
 
@@ -293,6 +294,11 @@ ingestion.
 **Latency panels are empty.** They read `duration_ms`, which only exists on the request log's
 response lines. Check `aemrequest` is being forwarded and that `CORRELATE_REQUESTS` is on.
 
+**The AEM environment list or panels are empty.** Check the Loki data source and the **Service**
+variable. If logs have no `aem_env_id` label, configure it as described in
+[Import the dashboards](#import-the-dashboards) and redeploy. Only newly shipped logs get the
+label; logs already in Loki do not change.
+
 **The function times out.** One object is a whole hour or day of logs. Raise `timeout_seconds`
 towards the 900 s Lambda maximum, and `memory_mb` with it, since memory buys CPU.
 
@@ -326,7 +332,7 @@ regex, `KEY_PATTERN`, with named groups drawn from `program_id`, `env_id`, `env_
 of it is ignored. For a bucket laid out by program and environment:
 
 ```hcl
-key_pattern = "p(?P<program_id>[0-9]+)/e(?P<env_id>[0-9]+)/(?P<tier>author|publish|preview)/(?P<log_type>aem[a-z]+)/"
+key_pattern = "(?P<program_id>p[0-9]+)/(?P<env_id>e[0-9]+)/(?P<tier>author|publish|preview)/(?P<log_type>aem[a-z]+)/"
 ```
 
 A pattern that captures none of the recognised groups is rejected at cold start. If the pattern
