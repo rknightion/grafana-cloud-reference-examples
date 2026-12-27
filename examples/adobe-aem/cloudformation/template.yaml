@@ -101,8 +101,8 @@ Parameters:
     Default: ""
     Description: >-
       Cloud Manager environment id, e.g. e67890, as the aem_env_id label. The
-      shipped dashboards drive their environment variable from this label, so it
-      is worth setting even with a single environment.
+      shipped dashboards require this label even for a single environment
+      because their All filter excludes logs without aem_env_id.
 
   AemEnvType:
     Type: String

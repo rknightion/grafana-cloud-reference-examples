@@ -63,7 +63,11 @@ variable "aem_program_id" {
 }
 
 variable "aem_env_id" {
-  description = "Cloud Manager environment id, e.g. e67890, as the aem_env_id label."
+  description = <<-EOT
+    Cloud Manager environment id, e.g. e67890, as the aem_env_id label.
+    The shipped dashboards require this label even for a single environment
+    because their All filter excludes logs without aem_env_id.
+  EOT
   type        = string
   default     = ""
 }

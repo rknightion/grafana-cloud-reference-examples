@@ -32,8 +32,8 @@ credentials_secret_id = "grafana-cloud/loki"
 # the logs: cm-p12345-e67890-aem-author-<hash>-<pod>.
 #
 # Leaving one empty omits the label rather than setting it to a placeholder. The
-# shipped dashboards drive their environment variable from aem_env_id, so it is
-# worth setting even with a single environment.
+# shipped dashboards require aem_env_id even for a single environment because
+# their All filter excludes logs without that label.
 aem_program_id = "p12345"
 aem_env_id     = "e67890"
 aem_env_type   = "prod"
