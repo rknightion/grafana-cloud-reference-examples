@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.5.0...docdb-connection-attribution-v0.5.1) (2026-12-27)
+
+
+### Dependencies
+
+* vendor common-python 0.3.2 ([#360](https://github.com/rknightion/grafana-cloud-reference-examples/issues/360)) ([a879015](https://github.com/rknightion/grafana-cloud-reference-examples/commit/a8790153acbffd40c9cdcd05ea43a010ee1eb9e7))
+
 ## [0.5.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.4.2...docdb-connection-attribution-v0.5.0) (2026-12-27)
 
 
