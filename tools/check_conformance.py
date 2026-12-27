@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import fanout_common_release
 import package_example
 import yaml
 from jsonschema import Draft202012Validator
@@ -937,6 +938,152 @@ def check_release_lockfiles(config: dict[str, Any], repo_root: Path, report: Rep
             )
 
 
+def _example_imports_symbol(src_dir: Path, suffixes: tuple[str, ...], symbol: str) -> bool:
+    if not src_dir.is_dir():
+        return False
+    for path in sorted(src_dir.rglob("*")):
+        if (
+            path.is_file()
+            and path.suffix in suffixes
+            and symbol in path.read_text(encoding="utf-8")
+        ):
+            return True
+    return False
+
+
+def _check_common_consumer(
+    *,
+    example_name: str,
+    pkg_key: str,
+    package_name: str,
+    component: str,
+    manifest_file: str,
+    dep: tuple[str, tuple[int, int, int] | None] | None,
+    current_common_version: str,
+    packages: dict[str, Any],
+    manifest_versions: dict[str, Any],
+    report: Report,
+) -> None:
+    pkg = packages.get(pkg_key)
+    if not isinstance(pkg, dict) or pkg.get("component") != example_name:
+        report.fail(
+            pkg_key,
+            f"vendors {package_name} so release-please-config.json must "
+            f"register {pkg_key!r} with component {example_name!r}",
+        )
+    if pkg_key not in manifest_versions:
+        report.fail(
+            ".release-please-manifest.json",
+            f"must track {pkg_key!r} because it vendors {package_name}",
+        )
+    if dep is None or dep[1] is None:
+        report.fail(
+            f"{pkg_key}/{manifest_file}",
+            f"must declare `{package_name}>=X.Y.Z` so {component} releases fan out to this example",
+        )
+        return
+    common_ver = fanout_common_release.parse_semver(current_common_version)
+    if common_ver is not None and dep[1] > common_ver:
+        report.fail(
+            f"{pkg_key}/{manifest_file}",
+            f"requires {package_name}>={'.'.join(map(str, dep[1]))}, "
+            f"which exceeds {component} version {current_common_version}",
+        )
+
+
+def check_common_release_coupling(config: dict[str, Any], repo_root: Path, report: Report) -> None:
+    """Every example vendoring a shared library must declare a release floor.
+
+    `release-please` splits commits by package path, so a release of
+    `common/python` or `common/nodejs` triggers example releases only because
+    `release.yml` fans out the released version into each consumer's manifest.
+    """
+    packages = config.get("packages", {})
+    manifest_path = repo_root / ".release-please-manifest.json"
+    if not manifest_path.is_file():
+        report.fail(".release-please-manifest.json", "is missing")
+        return
+    manifest_versions = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    common_versions = fanout_common_release.common_library_versions(repo_root)
+    for lib in fanout_common_release.COMMON_LIBRARIES:
+        where = f"release-please-config.json: {lib.repo_path}"
+        pkg = packages.get(lib.repo_path)
+        if not isinstance(pkg, dict) or pkg.get("component") != lib.component:
+            report.fail(where, f"must declare component {lib.component!r} for release fan-out")
+        if lib.repo_path not in manifest_versions:
+            report.fail(
+                ".release-please-manifest.json",
+                f"must track shared library {lib.repo_path!r}",
+            )
+
+    for example_dir in discover_examples():
+        example_manifest_path = example_dir / "example.yaml"
+        if not example_manifest_path.is_file():
+            continue
+        example_manifest = load_yaml(example_manifest_path)
+        if not isinstance(example_manifest, dict) or example_manifest.get("status") == "planned":
+            continue
+
+        pkg_key = f"examples/{example_dir.name}"
+        runtime = str((example_manifest.get("runtime") or {}).get("identifier", ""))
+        deliverable = str(example_manifest.get("deliverable", ""))
+        src_dir = example_dir / "src"
+
+        pyproject_path = example_dir / "pyproject.toml"
+        pyproject = (
+            tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+            if pyproject_path.is_file()
+            else {}
+        )
+        py_deps = [str(d) for d in pyproject.get("project", {}).get("dependencies", [])]
+        py_dep = fanout_common_release.parse_python_dependency(py_deps, "grafana-cloud-common")
+        if (
+            (deliverable == "lambda-zip" and runtime.startswith("python"))
+            or _example_imports_symbol(src_dir, (".py",), "grafana_cloud_common")
+            or py_dep is not None
+        ):
+            _check_common_consumer(
+                example_name=example_dir.name,
+                pkg_key=pkg_key,
+                package_name="grafana-cloud-common",
+                component="common-python",
+                manifest_file="pyproject.toml",
+                dep=py_dep,
+                current_common_version=common_versions["common-python"],
+                packages=packages,
+                manifest_versions=manifest_versions,
+                report=report,
+            )
+
+        pkg_json_path = example_dir / "package.json"
+        pkg_json = (
+            json.loads(pkg_json_path.read_text(encoding="utf-8")) if pkg_json_path.is_file() else {}
+        )
+        js_deps = pkg_json.get("dependencies", {}) if isinstance(pkg_json, dict) else {}
+        js_dep = (
+            fanout_common_release.parse_node_dependency(js_deps, "@grafana-cloud/common")
+            if isinstance(js_deps, dict)
+            else None
+        )
+        if (
+            _example_imports_symbol(src_dir, (".ts", ".js", ".mjs"), "@grafana-cloud/common")
+            or js_dep is not None
+        ):
+            _check_common_consumer(
+                example_name=example_dir.name,
+                pkg_key=pkg_key,
+                package_name="@grafana-cloud/common",
+                component="common-nodejs",
+                manifest_file="package.json",
+                dep=js_dep,
+                current_common_version=common_versions["common-nodejs"],
+                packages=packages,
+                manifest_versions=manifest_versions,
+                report=report,
+            )
+
+
 def discover_examples() -> list[Path]:
     if not EXAMPLES_DIR.is_dir():
         return []
@@ -1001,10 +1148,10 @@ def main(argv: list[str] | None = None) -> int:
         check_template(template_path, conformance, report, _template_destinations(template_path))
 
     if not args.cloudformation_only:
+        release_config = json.loads(RELEASE_CONFIG_PATH.read_text(encoding="utf-8"))
         check_root_readme(report)
-        check_release_lockfiles(
-            json.loads(RELEASE_CONFIG_PATH.read_text(encoding="utf-8")), REPO_ROOT, report
-        )
+        check_release_lockfiles(release_config, REPO_ROOT, report)
+        check_common_release_coupling(release_config, REPO_ROOT, report)
         validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
         for example_dir in discover_examples():
             manifest = check_manifest(example_dir, validator, report)

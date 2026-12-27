@@ -18,6 +18,7 @@ import argparse
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -296,7 +297,7 @@ license = "Apache-2.0"
 # grafana-cloud-common is a workspace path dependency, vendored into the zip by
 # `just package {name}`, not installed from an index.
 dependencies = [
-  "grafana-cloud-common",
+  "grafana-cloud-common>={common_python_version}",
   "boto3>=1.40.0",
 ]
 
@@ -383,8 +384,19 @@ def main(argv: list[str] | None = None) -> int:
     (target / "README.md").write_text(
         README.format(name=name, template=TEMPLATE_EXAMPLE), encoding="utf-8"
     )
+    common_pyproject = REPO_ROOT / "common" / "python" / "pyproject.toml"
+    common_python_version = (
+        str(tomllib.loads(common_pyproject.read_text(encoding="utf-8"))["project"]["version"])
+        if common_pyproject.is_file()
+        else "0.3.1"
+    )
     (target / "pyproject.toml").write_text(
-        PYPROJECT.format(name=name, module=module, python_requires=python_requires),
+        PYPROJECT.format(
+            name=name,
+            module=module,
+            python_requires=python_requires,
+            common_python_version=common_python_version,
+        ),
         encoding="utf-8",
     )
     (target / "src" / module / "__init__.py").write_text(

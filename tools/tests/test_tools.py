@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any, ClassVar
@@ -21,6 +22,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import check_conformance as conformance
+import fanout_common_release as fanout
 import new_example
 import package_example as packager
 
@@ -1280,3 +1282,801 @@ class TestPackagedBundlePaths:
 
         paths = packager.packaged_bundle_paths(example_dir, manifest, common_tf_modules=modules_dir)
         assert "terraform/main.tf" in paths
+
+
+class TestCommonLibraryReleaseCoupling:
+    """Every non-planned example vendoring a common library must be wired for fan-out."""
+
+    @staticmethod
+    def _python_dep_floor(dependencies: list[str], package_name: str) -> tuple[int, ...] | None:
+        for dep in dependencies:
+            match = re.match(
+                r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*)$",
+                dep,
+            )
+            if match is None:
+                continue
+            normalized = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+            if normalized != package_name:
+                continue
+            spec = match.group(2).strip()
+            floor = re.match(r"^>=\s*(\d+\.\d+\.\d+)$", spec)
+            return tuple(int(part) for part in floor.group(1).split(".")) if floor else None
+        return None
+
+    def test_every_consuming_example_pins_a_common_library_floor(self) -> None:
+        config = json.loads((REPO_ROOT / "release-please-config.json").read_text(encoding="utf-8"))
+        manifest_versions = json.loads(
+            (REPO_ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+        )
+        packages = config["packages"]
+
+        common_py_ver = tuple(
+            int(part)
+            for part in tomllib.loads(
+                (REPO_ROOT / "common" / "python" / "pyproject.toml").read_text(encoding="utf-8")
+            )["project"]["version"].split(".")
+        )
+        common_js_ver = tuple(
+            int(part)
+            for part in json.loads(
+                (REPO_ROOT / "common" / "nodejs" / "package.json").read_text(encoding="utf-8")
+            )["version"].split(".")
+        )
+
+        for example_dir in sorted((REPO_ROOT / "examples").iterdir()):
+            manifest_path = example_dir / "example.yaml"
+            if not manifest_path.is_file():
+                continue
+            manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("status") == "planned":
+                continue
+
+            pkg_key = f"examples/{example_dir.name}"
+            assert pkg_key in packages, f"{pkg_key} missing from release-please-config.json"
+            assert pkg_key in manifest_versions, (
+                f"{pkg_key} missing from .release-please-manifest.json"
+            )
+
+            runtime = str((manifest.get("runtime") or {}).get("identifier", ""))
+            if runtime.startswith("python"):
+                pyproject = tomllib.loads(
+                    (example_dir / "pyproject.toml").read_text(encoding="utf-8")
+                )
+                deps = pyproject["project"].get("dependencies", [])
+                floor = self._python_dep_floor(deps, "grafana-cloud-common")
+                assert floor is not None, (
+                    f"{pkg_key}/pyproject.toml must pin grafana-cloud-common>=X.Y.Z "
+                    f"so common-python releases fan out to it"
+                )
+                assert floor <= common_py_ver
+
+            pkg_json_path = example_dir / "package.json"
+            if pkg_json_path.is_file():
+                pkg_json = json.loads(pkg_json_path.read_text(encoding="utf-8"))
+                deps = pkg_json.get("dependencies", {})
+                if "@grafana-cloud/common" in deps:
+                    floor_match = re.match(r"^>=\s*(\d+\.\d+\.\d+)$", deps["@grafana-cloud/common"])
+                    assert floor_match is not None, (
+                        f"{pkg_key}/package.json must pin @grafana-cloud/common to >=X.Y.Z"
+                    )
+                    js_floor = tuple(int(part) for part in floor_match.group(1).split("."))
+                    assert js_floor <= common_js_ver
+
+    def test_conformance_rejects_unpinned_common_dependency(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (tmp_path / "common" / "python").mkdir(parents=True)
+        (tmp_path / "common" / "python" / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-common"\nversion = "0.3.1"\n', encoding="utf-8"
+        )
+        (tmp_path / "common" / "nodejs").mkdir(parents=True)
+        (tmp_path / "common" / "nodejs" / "package.json").write_text(
+            '{"name": "@grafana-cloud/common", "version": "0.2.1"}\n', encoding="utf-8"
+        )
+        (tmp_path / "common" / "cloudformation" / "templates").mkdir(parents=True)
+        (tmp_path / "common" / "cloudformation" / "conformance.yaml").write_text(
+            (REPO_ROOT / "common" / "cloudformation" / "conformance.yaml").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "common" / "schemas").mkdir(parents=True)
+        (tmp_path / "common" / "schemas" / "example.schema.json").write_text(
+            (REPO_ROOT / "common" / "schemas" / "example.schema.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+        example = tmp_path / "examples" / "demo-app"
+        for sub in ("src/demo_app", "tests", "terraform", "cloudformation"):
+            (example / sub).mkdir(parents=True)
+        (example / "src" / "demo_app" / "handler.py").write_text(
+            "from grafana_cloud_common import get_logger\n", encoding="utf-8"
+        )
+        (example / "tests" / "test_demo.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+        (example / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-example-demo-app"\nversion = "0.1.0"\n'
+            'dependencies = ["grafana-cloud-common>=0.3.1"]\n',
+            encoding="utf-8",
+        )
+        (example / "example.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "name": "demo-app",
+                    "title": "Demo application",
+                    "summary": "Demo application shipping logs to Grafana Cloud Loki.",
+                    "status": "alpha",
+                    "platform": "aws",
+                    "deliverable": "lambda-zip",
+                    "runtime": {"identifier": "python3.15", "architecture": "arm64"},
+                    "lambda": {"handler": "demo_app.handler.lambda_handler", "package_root": "src"},
+                    "destinations": ["grafana-cloud-loki"],
+                    "iac": {
+                        "terraform": "terraform",
+                        "cloudformation": "cloudformation/template.yaml",
+                    },
+                    "release": {"component": "demo-app"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        readme_body = (
+            "# Demo\n\n"
+            + "\n".join(conformance.REQUIRED_README_HEADINGS).replace(
+                "## Check it worked",
+                "See `EventBridgePrerequisite`.\n\n## Check it worked",
+            )
+            + "\n"
+        )
+        (example / "README.md").write_text(readme_body, encoding="utf-8")
+        (tmp_path / "docs" / "examples").mkdir(parents=True)
+        (tmp_path / "docs" / "examples" / "demo-app.md").write_text(readme_body, encoding="utf-8")
+        (example / "terraform" / "variables.tf").write_text(
+            'variable "runtime" {\n  type = string\n  default = "python3.15"\n}\n'
+            'variable "architecture" {\n  type = string\n  default = "arm64"\n}\n',
+            encoding="utf-8",
+        )
+        (example / "cloudformation" / "template.yaml").write_text(
+            (REPO_ROOT / "examples" / "generic-s3" / "cloudformation" / "template.yaml").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+
+        (tmp_path / "README.md").write_text(
+            "| [`demo-app`](examples/demo-app) | Demo | `python3.15` | alpha |\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+        (tmp_path / "package-lock.json").write_text(
+            '{"packages": {"common/nodejs": {"version": "0.2.1"}}}\n', encoding="utf-8"
+        )
+        py_jsonpath = "$.package[?(@.name.value=='grafana-cloud-common')].version"
+        ex_jsonpath = "$.package[?(@.name.value=='grafana-cloud-example-demo-app')].version"
+        (tmp_path / "release-please-config.json").write_text(
+            json.dumps(
+                {
+                    "packages": {
+                        "common/python": {
+                            "component": "common-python",
+                            "release-type": "python",
+                            "extra-files": [
+                                "pyproject.toml",
+                                {
+                                    "type": "toml",
+                                    "path": "/uv.lock",
+                                    "jsonpath": py_jsonpath,
+                                },
+                            ],
+                        },
+                        "common/nodejs": {
+                            "component": "common-nodejs",
+                            "release-type": "node",
+                            "extra-files": [
+                                {
+                                    "type": "json",
+                                    "path": "/package-lock.json",
+                                    "jsonpath": "$.packages['common/nodejs'].version",
+                                }
+                            ],
+                        },
+                        "examples/demo-app": {
+                            "component": "demo-app",
+                            "release-type": "python",
+                            "extra-files": [
+                                "pyproject.toml",
+                                {
+                                    "type": "toml",
+                                    "path": "/uv.lock",
+                                    "jsonpath": ex_jsonpath,
+                                },
+                            ],
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / ".release-please-manifest.json").write_text(
+            '{"common/python": "0.3.1", "common/nodejs": "0.2.1", "examples/demo-app": "0.1.0"}\n',
+            encoding="utf-8",
+        )
+
+        monkeypatch.setattr(conformance, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(conformance, "EXAMPLES_DIR", tmp_path / "examples")
+        monkeypatch.setattr(
+            conformance, "RELEASE_CONFIG_PATH", tmp_path / "release-please-config.json"
+        )
+        monkeypatch.setattr(
+            conformance, "SCHEMA_PATH", tmp_path / "common" / "schemas" / "example.schema.json"
+        )
+        monkeypatch.setattr(
+            conformance,
+            "CONFORMANCE_PATH",
+            tmp_path / "common" / "cloudformation" / "conformance.yaml",
+        )
+
+        assert conformance.main([]) == 0, capsys.readouterr().err
+
+        (example / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-example-demo-app"\nversion = "0.1.0"\n'
+            'dependencies = ["grafana-cloud-common"]\n',
+            encoding="utf-8",
+        )
+        assert conformance.main([]) == 1
+        assert "grafana-cloud-common" in capsys.readouterr().err
+
+
+class TestFanoutCommonRelease:
+    def test_parse_common_tags_selects_highest_shared_library_versions(self) -> None:
+        parsed = fanout.parse_common_tags(
+            [
+                "generic-s3-v0.3.2",
+                "common-python-v0.3.1",
+                "common-python-v0.3.2",
+                "common-nodejs-v0.2.2",
+                "adobe-aem-v0.4.2",
+            ]
+        )
+        assert parsed == {"common-python": "0.3.2", "common-nodejs": "0.2.2"}
+
+    def test_apply_common_floor_bumps_python_and_node_and_skips_planned(
+        self, tmp_path: Path
+    ) -> None:
+        py_ex = tmp_path / "examples" / "py-ex"
+        py_ex.mkdir(parents=True)
+        (py_ex / "example.yaml").write_text("name: py-ex\nstatus: alpha\n", encoding="utf-8")
+        (py_ex / "pyproject.toml").write_text(
+            '[project]\nname = "py-ex"\nversion = "0.1.0"\n'
+            "# keep comment\n"
+            'dependencies = [\n  "grafana-cloud-common>=0.3.1",\n  "boto3>=1.40.0",\n]\n',
+            encoding="utf-8",
+        )
+
+        js_ex = tmp_path / "examples" / "js-ex"
+        js_ex.mkdir(parents=True)
+        (js_ex / "example.yaml").write_text("name: js-ex\nstatus: alpha\n", encoding="utf-8")
+        (js_ex / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "js-ex",
+                    "version": "0.1.0",
+                    "dependencies": {"@grafana-cloud/common": ">=0.2.0"},
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        planned_ex = tmp_path / "examples" / "planned-ex"
+        planned_ex.mkdir(parents=True)
+        (planned_ex / "example.yaml").write_text(
+            "name: planned-ex\nstatus: planned\n", encoding="utf-8"
+        )
+        (planned_ex / "pyproject.toml").write_text(
+            '[project]\nname = "planned-ex"\nversion = "0.1.0"\n'
+            'dependencies = ["grafana-cloud-common"]\n',
+            encoding="utf-8",
+        )
+
+        config = {
+            "packages": {
+                "examples/py-ex": {"component": "py-ex"},
+                "examples/js-ex": {"component": "js-ex"},
+                "examples/planned-ex": {"component": "planned-ex"},
+            }
+        }
+        bumps, changed = fanout.apply_common_floor_bumps(
+            tmp_path,
+            config,
+            {"common-python": "0.3.2", "common-nodejs": "0.2.2"},
+        )
+        assert [(b.example, b.previous_spec, b.new_spec) for b in bumps] == [
+            ("js-ex", ">=0.2.0", ">=0.2.2"),
+            ("py-ex", "grafana-cloud-common>=0.3.1", "grafana-cloud-common>=0.3.2"),
+        ]
+        assert changed == [
+            Path("examples/js-ex/package.json"),
+            Path("examples/py-ex/pyproject.toml"),
+        ]
+        py_text = (py_ex / "pyproject.toml").read_text(encoding="utf-8")
+        assert "# keep comment" in py_text
+        assert '"grafana-cloud-common>=0.3.2"' in py_text
+        assert (
+            json.loads((js_ex / "package.json").read_text(encoding="utf-8"))["dependencies"][
+                "@grafana-cloud/common"
+            ]
+            == ">=0.2.2"
+        )
+        assert '"grafana-cloud-common"' in (planned_ex / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+
+        # Idempotent on repeat for the same target versions.
+        bumps_again, changed_again = fanout.apply_common_floor_bumps(
+            tmp_path,
+            config,
+            {"common-python": "0.3.2", "common-nodejs": "0.2.2"},
+        )
+        assert bumps_again == []
+        assert changed_again == []
+
+    def test_open_or_update_fanout_pr_creates_branch_pr_and_arms_automerge(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[tuple[list[str], str | None]] = []
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append((cmd, kwargs.get("input")))
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                endpoint = cmd[4]
+                if endpoint.endswith("/git/blobs"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="blob1\n", stderr="")
+                if endpoint.endswith("/git/trees"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="tree1\n", stderr="")
+                if endpoint.endswith("/git/commits"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="commit1\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Not Found")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="[]\n", stderr="")
+            if cmd[:3] == ["gh", "pr", "create"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="https://github.com/o/r/pull/412\n", stderr=""
+                )
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 412
+        commit_call = next(
+            payload
+            for cmd, payload in calls
+            if len(cmd) > 4 and cmd[4].endswith("/git/commits") and payload is not None
+        )
+        commit_json = json.loads(commit_call)
+        assert commit_json["message"].startswith("deps: vendor common-python 0.3.2\n")
+        pr_list_cmd = next(cmd for cmd, _ in calls if cmd[:3] == ["gh", "pr", "list"])
+        json_fields = pr_list_cmd[pr_list_cmd.index("--json") + 1].split(",")
+        assert {
+            "number",
+            "url",
+            "isCrossRepository",
+            "headRepositoryOwner",
+            "headRepository",
+            "baseRefName",
+            "headRefName",
+            "headRefOid",
+        }.issubset(json_fields)
+        assert any(cmd[:3] == ["gh", "pr", "create"] for cmd, _ in calls)
+        merge_cmd = next(cmd for cmd, _ in calls if cmd[:3] == ["gh", "pr", "merge"])
+        assert "--auto" in merge_cmd
+        assert "--match-head-commit" in merge_cmd
+        assert merge_cmd[merge_cmd.index("--match-head-commit") + 1] == "commit1"
+
+    def test_open_or_update_fanout_pr_updates_existing_pr_and_handles_clean_status(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="sha1\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "PATCH"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout=json.dumps(
+                        [
+                            {
+                                "number": 99,
+                                "url": "https://github.com/o/r/pull/99",
+                                "isCrossRepository": False,
+                                "headRepositoryOwner": {"login": "o"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "sha1",
+                            }
+                        ]
+                    ),
+                    stderr="",
+                )
+            if cmd[:3] == ["gh", "pr", "edit"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:3] == ["gh", "pr", "merge"] and "--auto" in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr="Pull request is in clean status"
+                )
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 99
+        assert any(cmd[:4] == ["gh", "pr", "edit", "99"] for cmd in calls)
+        merge_cmds = [cmd for cmd in calls if cmd[:4] == ["gh", "pr", "merge", "99"]]
+        assert len(merge_cmds) == 2
+        assert any("--auto" in cmd for cmd in merge_cmds)
+        assert any("--auto" not in cmd for cmd in merge_cmds)
+        for cmd in merge_cmds:
+            assert cmd[cmd.index("--match-head-commit") + 1] == "sha1"
+
+    @pytest.mark.parametrize(
+        "foreign_pr",
+        [
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": True,
+                    "headRepositoryOwner": {"login": "attacker"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="fork-cross-repo",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": True,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="is-cross-repository-true",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "attacker"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-head-owner",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "other-repo"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-head-repo",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "release-v1",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-base-branch",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": None,
+                    "headRepository": None,
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="deleted-fork-missing-repo-metadata",
+            ),
+        ],
+    )
+    def test_open_or_update_fanout_pr_ignores_fork_and_mismatched_prs(
+        self, tmp_path: Path, foreign_pr: dict[str, Any]
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                endpoint = cmd[4]
+                if endpoint.endswith("/git/commits"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="commit1\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="sha1\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "PATCH"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json.dumps([foreign_pr]), stderr=""
+                )
+            if cmd[:3] == ["gh", "pr", "create"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="https://github.com/o/r/pull/412\n", stderr=""
+                )
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 412
+        assert not any(cmd[:3] == ["gh", "pr", "edit"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "merge", "777"] for cmd in calls)
+        assert any(cmd[:3] == ["gh", "pr", "create"] for cmd in calls)
+        assert any(
+            cmd
+            == [
+                "gh",
+                "pr",
+                "merge",
+                "412",
+                "--repo",
+                "o/r",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                "commit1",
+            ]
+            for cmd in calls
+        )
+
+    def test_open_or_update_fanout_pr_skips_fork_pr_to_update_same_repo_pr(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                endpoint = cmd[4]
+                if endpoint.endswith("/git/commits"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="commit1\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="sha1\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "PATCH"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout=json.dumps(
+                        [
+                            {
+                                "number": 777,
+                                "url": "https://github.com/o/r/pull/777",
+                                "isCrossRepository": True,
+                                "headRepositoryOwner": {"login": "attacker"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "evilsha",
+                            },
+                            {
+                                "number": 99,
+                                "url": "https://github.com/o/r/pull/99",
+                                "isCrossRepository": False,
+                                "headRepositoryOwner": {"login": "o"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "commit1",
+                            },
+                        ]
+                    ),
+                    stderr="",
+                )
+            if cmd[:3] == ["gh", "pr", "edit"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 99
+        assert not any(cmd[:3] == ["gh", "pr", "create"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "edit", "777"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "merge", "777"] for cmd in calls)
+        assert any(cmd[:4] == ["gh", "pr", "edit", "99"] for cmd in calls)
+        assert any(
+            cmd
+            == [
+                "gh",
+                "pr",
+                "merge",
+                "99",
+                "--repo",
+                "o/r",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                "commit1",
+            ]
+            for cmd in calls
+        )
+
+    def test_bundle_manifest_records_vendored_common_python_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modules_dir = tmp_path / "common-modules"
+        modules_dir.mkdir()
+        (tmp_path / "common" / "python").mkdir(parents=True)
+        (tmp_path / "common" / "python" / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-common"\nversion = "0.3.1"\n', encoding="utf-8"
+        )
+        example_dir = tmp_path / "an-example"
+        for sub, name, content in (
+            ("src/an_example", "handler.py", "def lambda_handler(e, c): return {}\n"),
+            ("terraform", "main.tf", ""),
+            ("cloudformation", "template.yaml", "Resources: {}\n"),
+        ):
+            target = example_dir / sub / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        (example_dir / "README.md").write_text("# Example\n", encoding="utf-8")
+        (example_dir / "pyproject.toml").write_text(
+            '[project]\nname = "an-example"\nversion = "0.1.0"\n', encoding="utf-8"
+        )
+        manifest: dict[str, Any] = {
+            "name": "an-example",
+            "status": "alpha",
+            "deliverable": "lambda-zip",
+            "runtime": {"identifier": "python3.15", "architecture": "arm64"},
+            "lambda": {"handler": "an_example.handler.lambda_handler", "package_root": "src"},
+            "iac": {"terraform": "terraform", "cloudformation": "cloudformation/template.yaml"},
+        }
+        (tmp_path / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
+        monkeypatch.setattr(packager, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(packager, "_install_third_party", lambda _ex, _dir: None)
+        monkeypatch.setattr(packager, "COMMON_TF_MODULES", modules_dir)
+
+        archive = packager.package(packager.Example(example_dir, manifest), tmp_path / "dist")
+        with zipfile.ZipFile(archive) as handle:
+            packaged_manifest = json.loads(handle.read("an-example-0.1.0/MANIFEST.json"))
+        assert packaged_manifest["vendored_common"] == {"grafana-cloud-common": "0.3.1"}

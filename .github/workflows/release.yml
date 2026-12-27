@@ -238,8 +238,9 @@ jobs:
             echo "example=${component}" >> "$GITHUB_OUTPUT"
             echo "version=${TAG##*-v}" >> "$GITHUB_OUTPUT"
           else
-            # A shared library release has no artefact of its own; consuming
-            # examples pick the change up in their own next bundle.
+            # A shared library release has no artefact of its own;
+            # fanout-common-releases bumps consuming examples so release-please
+            # cuts updated bundles for them.
             echo "example=" >> "$GITHUB_OUTPUT"
           fi
 
@@ -299,3 +300,58 @@ jobs:
           set -euo pipefail
           echo "attaching ${BUNDLE} and ${LAMBDA_ZIP} to ${TAG}"
           gh release upload "${TAG}" "${BUNDLE}" "${LAMBDA_ZIP}" --clobber
+
+  # Shared libraries are vendored into example bundles at package time, so a
+  # release of common-python or common-nodejs must also bump the examples that
+  # vendor it so release-please cuts new bundles for them.
+  fanout-common-releases:
+    needs: release-please
+    if: needs.release-please.outputs.tags != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # exchanged for a tailnet identity and an OpenBao token
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Select shared library releases
+        id: select
+        env:
+          TAGS_JSON: ${{ needs.release-please.outputs.tags }}
+        run: |
+          set -euo pipefail
+          common_tags="$(jq -c '[.[] | select(startswith("common-python-v") or startswith("common-nodejs-v"))]' <<<"${TAGS_JSON}")"
+          echo "common_tags=${common_tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a scoped release token
+        if: steps.select.outputs.common_tags != '[]'
+        id: bao
+        uses: rknightion/.github/.github/actions/broker-token@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+        with:
+          permission-set: release-please-grafana-cloud-reference-examples
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+
+      - name: Install just
+        if: steps.select.outputs.common_tags != '[]'
+        uses: rknightion/.github/.github/actions/setup-just@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+
+      - name: Install uv
+        if: steps.select.outputs.common_tags != '[]'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version-file: .python-version
+
+      - name: Open or update consumer bump pull request
+        if: steps.select.outputs.common_tags != '[]'
+        env:
+          GH_TOKEN: ${{ steps.bao.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMMON_TAGS: ${{ steps.select.outputs.common_tags }}
+        run: just fanout-common --open-pr

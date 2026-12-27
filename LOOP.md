@@ -24,7 +24,8 @@ The tracker working model is `~/repos/agent-docs/docs/github-tracker.md` (mainta
 
 ## Traps
 
-- `common/` is shared by every example, so a change there fans out as a minor bump on every consumer.
+- `common/` is shared by consuming examples, so a `common-python` or `common-nodejs` release fans
+  out as a dependency bump on every consumer.
 
 ## Mutexes
 

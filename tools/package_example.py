@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -575,7 +576,8 @@ def package(example: Example, out_dir: Path) -> Path:
         shutil.copy2(REPO_ROOT / "LICENSE", bundle / "LICENSE")
         dashboards = build_dashboards(example, bundle)
 
-        manifest = {
+        common_version = _common_python_version()
+        manifest: dict[str, Any] = {
             "example": example.name,
             "version": version,
             "title": example.manifest.get("title"),
@@ -592,6 +594,8 @@ def package(example: Example, out_dir: Path) -> Path:
             # and defeat the point of a deterministic archive.
             "reproducible": True,
         }
+        if common_version is not None:
+            manifest["vendored_common"] = {"grafana-cloud-common": common_version}
         (bundle / "MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -611,6 +615,15 @@ def package(example: Example, out_dir: Path) -> Path:
         f"{manifest['lambda_zip_sha256'][:12]}...)"
     )
     return archive
+
+
+def _common_python_version() -> str | None:
+    pyproject = REPO_ROOT / "common" / "python" / "pyproject.toml"
+    if not pyproject.is_file():
+        return None
+    parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    version = (parsed.get("project") or {}).get("version")
+    return str(version) if version else None
 
 
 def _git_commit() -> str | None:

@@ -77,14 +77,15 @@ authoritative copy, and make the gate prove the others match.
 
 ## The tools
 
-Three programs. Each has exactly one `just` recipe, which is the only supported
-way to run them.
+Four release and conformance programs. Each has a `just` recipe, which is the only
+supported way to run them.
 
 | Tool | Recipe | What it does |
 | --- | --- | --- |
-| `check_conformance.py` | `just lint` | Manifest schema, file set, runtime agreement, CFN conformance |
+| `check_conformance.py` | `just lint` | Manifest schema, file set, runtime agreement, CFN conformance, common floor coupling |
 | `package_example.py` | `just package <name>` | Builds the release bundle |
 | `new_example.py` | `just new-example <name>` | Scaffolds an example |
+| `fanout_common_release.py` | `just fanout-common` | Bumps shared library dependency floors in consuming examples |
 
 ### Deterministic packaging
 
@@ -131,8 +132,16 @@ feat(generic-s3): stream gzipped objects without buffering
 fix(common-python): retry Loki 429 with the Retry-After delay
 ```
 
-A change to `common/` fans out as a minor bump on every consuming example,
-because the vendored code in their bundles changed.
+A release of `common-python` or `common-nodejs` fans out as a dependency bump on
+every consuming example, because the vendored code in their bundles changed.
+`release-please` splits commits by package directory, so a shared-library
+release does not bump consumers on its own; `.github/workflows/release.yml`
+(`fanout-common-releases`) runs `just fanout-common --open-pr` after a
+`common-python-v*` or `common-nodejs-v*` tag is cut, updating each consumer's
+`>=X.Y.Z` floor in `pyproject.toml` or `package.json` via a `deps:` pull
+request so `release-please` opens per-example release pull requests while
+keeping example versions independent. `just lint` enforces that every
+non-planned consumer declares that floor.
 
 release-please bumps a package's own `pyproject.toml` or `package.json`, but not
 the workspace lock files, which record every member's version too. Each package

@@ -14,7 +14,7 @@ license = "Apache-2.0"
 # the exclusion takes the deployment package from ~16 MB to tens of KB. The
 # dependency is still declared so the editor, pytest and ty all resolve it.
 dependencies = [
-  "grafana-cloud-common",
+  "grafana-cloud-common>=0.3.1",
   "boto3>=1.40.0",
 ]
 
