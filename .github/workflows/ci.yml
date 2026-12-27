@@ -27,14 +27,14 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+    uses: rknightion/.github/.github/workflows/actionlint.yml@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
   dependency-review:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
       pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
   # `just check` is the whole local gate, and this job is what makes it enforced
   # rather than aspirational. Not using the shared just-check reusable: that
@@ -57,7 +57,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+        uses: rknightion/.github/.github/actions/docs-check@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
       - name: Ensure ripgrep
         # The publication scan refuses to run without it rather than silently
@@ -66,11 +66,11 @@ jobs:
         run: command -v rg >/dev/null 2>&1 || sudo apt-get install -y ripgrep
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+        uses: rknightion/.github/.github/actions/setup-just@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
       - name: Install uv
         # uv reads .python-version when the workspace recipes run.
-        uses: rknightion/.github/.github/actions/setup-uv@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+        uses: rknightion/.github/.github/actions/setup-uv@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -129,10 +129,10 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+        uses: rknightion/.github/.github/actions/setup-just@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
       - name: Install uv
-        uses: rknightion/.github/.github/actions/setup-uv@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+        uses: rknightion/.github/.github/actions/setup-uv@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
       - run: just package-all
 
@@ -161,7 +161,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
 
   # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
   zizmor:
@@ -169,7 +169,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@2d56b27a8290e60e5a4ed9d73e60895318e1c42a # v1.69.4
+    uses: rknightion/.github/.github/workflows/zizmor.yml@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
     with:
       enforce: true
 
