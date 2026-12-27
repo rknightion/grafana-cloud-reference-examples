@@ -35,8 +35,8 @@ cloudformation/parameters.example.json
 dashboards/connections-by-user.json   Grafana dashboard for the exported metric
 ```
 
-The repository also carries a traffic generator that creates lab users and a deliberate connection
-leak, used to produce the screenshots on this page:
+The repository carries a traffic generator that creates lab users and a deliberate connection
+leak, used to produce the screenshots on this page. It is not included in the release download:
 [`dev/loadgen.py`](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/dev/loadgen.py).
 
 ## What you need before you start
@@ -413,6 +413,5 @@ environment lives.
 - [Grafana Cloud credentials](../grafana-cloud-credentials.md)
 - [OTLP versus the Loki push API](../otlp-vs-loki-push.md)
 
-The full README, including the dashboard JSON and the load generator, ships inside the release zip
-and is also on
+The full README ships inside the release zip and is also on
 [GitHub](https://github.com/rknightion/grafana-cloud-reference-examples/blob/main/examples/docdb-connection-attribution/README.md).

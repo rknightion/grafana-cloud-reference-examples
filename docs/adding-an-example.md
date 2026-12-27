@@ -36,10 +36,10 @@ variable default and the CloudFormation parameter default, so a runtime bump
 applied in one place and missed in the other two fails the gate rather than
 deploying the old runtime silently.
 
-`status: planned` exempts an example from the required-file-set check, and from
-the README heading contract. Nothing else is exempt. Use it for something
-announced but not written, and flip it once the code exists - at which point both
-checks start applying.
+`status: planned` exempts an example from the required-file-set check, the README
+heading contract and the check that relative README links point to packaged files.
+Links that climb out of the example directory are still checked. Use this status
+for something announced but not written, and flip it once the code exists.
 
 ## Write the README for a customer, not for us
 
@@ -65,13 +65,14 @@ Required headings, in order:
 
 Two more rules, both checked:
 
-**No relative link may climb out of the example directory.** `just package`
-copies exactly one README into the bundle, beside `lambda.zip`, `terraform/` and
-`cloudformation/`. A `../../docs/x.md` link resolves to nothing on the customer's
-disk while still working in the repository, which is why it goes unnoticed. Use
-an absolute `https://github.com/rknightion/grafana-cloud-reference-examples/...`
-link, or inline the content. Prefer inlining anything a customer needs while
-following the steps; save the link for depth.
+**Relative links must point to files or directories in the release bundle.**
+`just lint` checks the packaged paths for non-planned examples and rejects links
+that climb out of any example directory. Files such as `src/` and `dev/` do not
+ship beside the README, so a link to them works in the repository but breaks in
+the download. Use an absolute
+`https://github.com/rknightion/grafana-cloud-reference-examples/...` link, or
+inline the content. Prefer inlining anything a customer needs while following
+the steps; save the link for depth.
 
 **Every `terraform output -raw <name>` you mention must exist.** Telling a
 customer to run an output the module does not declare wastes their time on an
