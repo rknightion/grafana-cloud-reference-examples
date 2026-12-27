@@ -1662,7 +1662,7 @@ class TestFanoutCommonRelease:
             if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
                 return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Not Found")
             if cmd[:3] == ["gh", "pr", "list"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="[]\n", stderr="")
             if cmd[:3] == ["gh", "pr", "create"]:
                 return subprocess.CompletedProcess(
                     cmd, 0, stdout="https://github.com/o/r/pull/412\n", stderr=""
@@ -1687,8 +1687,23 @@ class TestFanoutCommonRelease:
         )
         commit_json = json.loads(commit_call)
         assert commit_json["message"].startswith("deps: vendor common-python 0.3.2\n")
+        pr_list_cmd = next(cmd for cmd, _ in calls if cmd[:3] == ["gh", "pr", "list"])
+        json_fields = pr_list_cmd[pr_list_cmd.index("--json") + 1].split(",")
+        assert {
+            "number",
+            "url",
+            "isCrossRepository",
+            "headRepositoryOwner",
+            "headRepository",
+            "baseRefName",
+            "headRefName",
+            "headRefOid",
+        }.issubset(json_fields)
         assert any(cmd[:3] == ["gh", "pr", "create"] for cmd, _ in calls)
-        assert any(cmd[:3] == ["gh", "pr", "merge"] and "--auto" in cmd for cmd, _ in calls)
+        merge_cmd = next(cmd for cmd, _ in calls if cmd[:3] == ["gh", "pr", "merge"])
+        assert "--auto" in merge_cmd
+        assert "--match-head-commit" in merge_cmd
+        assert merge_cmd[merge_cmd.index("--match-head-commit") + 1] == "commit1"
 
     def test_open_or_update_fanout_pr_updates_existing_pr_and_handles_clean_status(
         self, tmp_path: Path
@@ -1722,7 +1737,25 @@ class TestFanoutCommonRelease:
             if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
             if cmd[:3] == ["gh", "pr", "list"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="99\n", stderr="")
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout=json.dumps(
+                        [
+                            {
+                                "number": 99,
+                                "url": "https://github.com/o/r/pull/99",
+                                "isCrossRepository": False,
+                                "headRepositoryOwner": {"login": "o"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "sha1",
+                            }
+                        ]
+                    ),
+                    stderr="",
+                )
             if cmd[:3] == ["gh", "pr", "edit"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
             if cmd[:3] == ["gh", "pr", "merge"] and "--auto" in cmd:
@@ -1743,7 +1776,270 @@ class TestFanoutCommonRelease:
         )
         assert pr_number == 99
         assert any(cmd[:4] == ["gh", "pr", "edit", "99"] for cmd in calls)
-        assert any(cmd[:4] == ["gh", "pr", "merge", "99"] and "--auto" not in cmd for cmd in calls)
+        merge_cmds = [cmd for cmd in calls if cmd[:4] == ["gh", "pr", "merge", "99"]]
+        assert len(merge_cmds) == 2
+        assert any("--auto" in cmd for cmd in merge_cmds)
+        assert any("--auto" not in cmd for cmd in merge_cmds)
+        for cmd in merge_cmds:
+            assert cmd[cmd.index("--match-head-commit") + 1] == "sha1"
+
+    @pytest.mark.parametrize(
+        "foreign_pr",
+        [
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": True,
+                    "headRepositoryOwner": {"login": "attacker"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="fork-cross-repo",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": True,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="is-cross-repository-true",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "attacker"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-head-owner",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "other-repo"},
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-head-repo",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": {"login": "o"},
+                    "headRepository": {"name": "r"},
+                    "baseRefName": "release-v1",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="mismatched-base-branch",
+            ),
+            pytest.param(
+                {
+                    "number": 777,
+                    "url": "https://github.com/o/r/pull/777",
+                    "isCrossRepository": False,
+                    "headRepositoryOwner": None,
+                    "headRepository": None,
+                    "baseRefName": "main",
+                    "headRefName": "common-fanout/sync",
+                    "headRefOid": "evilsha",
+                },
+                id="deleted-fork-missing-repo-metadata",
+            ),
+        ],
+    )
+    def test_open_or_update_fanout_pr_ignores_fork_and_mismatched_prs(
+        self, tmp_path: Path, foreign_pr: dict[str, Any]
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                endpoint = cmd[4]
+                if endpoint.endswith("/git/commits"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="commit1\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="sha1\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "PATCH"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json.dumps([foreign_pr]), stderr=""
+                )
+            if cmd[:3] == ["gh", "pr", "create"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="https://github.com/o/r/pull/412\n", stderr=""
+                )
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 412
+        assert not any(cmd[:3] == ["gh", "pr", "edit"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "merge", "777"] for cmd in calls)
+        assert any(cmd[:3] == ["gh", "pr", "create"] for cmd in calls)
+        assert any(
+            cmd
+            == [
+                "gh",
+                "pr",
+                "merge",
+                "412",
+                "--repo",
+                "o/r",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                "commit1",
+            ]
+            for cmd in calls
+        )
+
+    def test_open_or_update_fanout_pr_skips_fork_pr_to_update_same_repo_pr(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "examples" / "generic-s3" / "pyproject.toml"
+        target.parent.mkdir(parents=True)
+        target.write_text('dependencies = ["grafana-cloud-common>=0.3.2"]\n', encoding="utf-8")
+        bumps = [
+            fanout.BumpResult(
+                example="generic-s3",
+                component="common-python",
+                target_version="0.3.2",
+                previous_spec="grafana-cloud-common>=0.3.1",
+                new_spec="grafana-cloud-common>=0.3.2",
+                manifest_path=Path("examples/generic-s3/pyproject.toml"),
+            )
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
+            if cmd[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="tree0\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "POST"]:
+                endpoint = cmd[4]
+                if endpoint.endswith("/git/commits"):
+                    return subprocess.CompletedProcess(cmd, 0, stdout="commit1\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="sha1\n", stderr="")
+            if cmd[:4] == ["gh", "api", "--method", "PATCH"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:2] == ["gh", "api"] and "/git/ref/heads/" in cmd[2]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout=json.dumps(
+                        [
+                            {
+                                "number": 777,
+                                "url": "https://github.com/o/r/pull/777",
+                                "isCrossRepository": True,
+                                "headRepositoryOwner": {"login": "attacker"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "evilsha",
+                            },
+                            {
+                                "number": 99,
+                                "url": "https://github.com/o/r/pull/99",
+                                "isCrossRepository": False,
+                                "headRepositoryOwner": {"login": "o"},
+                                "headRepository": {"name": "r"},
+                                "baseRefName": "main",
+                                "headRefName": "common-fanout/sync",
+                                "headRefOid": "commit1",
+                            },
+                        ]
+                    ),
+                    stderr="",
+                )
+            if cmd[:3] == ["gh", "pr", "edit"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        pr_number = fanout.open_or_update_fanout_pr(
+            tmp_path,
+            "o/r",
+            bumps,
+            [Path("examples/generic-s3/pyproject.toml")],
+            {"common-python": "0.3.2"},
+            run_cmd=fake_run,
+        )
+        assert pr_number == 99
+        assert not any(cmd[:3] == ["gh", "pr", "create"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "edit", "777"] for cmd in calls)
+        assert not any(cmd[:4] == ["gh", "pr", "merge", "777"] for cmd in calls)
+        assert any(cmd[:4] == ["gh", "pr", "edit", "99"] for cmd in calls)
+        assert any(
+            cmd
+            == [
+                "gh",
+                "pr",
+                "merge",
+                "99",
+                "--repo",
+                "o/r",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                "commit1",
+            ]
+            for cmd in calls
+        )
 
     def test_bundle_manifest_records_vendored_common_python_version(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

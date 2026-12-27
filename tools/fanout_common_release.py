@@ -385,6 +385,56 @@ def _gh_api(
     return result.stdout.strip()
 
 
+_PR_LIST_JSON_FIELDS = (
+    "number,url,isCrossRepository,headRepositoryOwner,headRepository,"
+    "baseRefName,headRefName,headRefOid"
+)
+
+
+def _split_repo_slug(repo: str) -> tuple[str, str]:
+    owner, sep, repo_name = repo.partition("/")
+    if not sep or not owner or not repo_name or "/" in repo_name:
+        raise ValueError(f"invalid repository slug {repo!r}: expected owner/name")
+    return owner, repo_name
+
+
+def _select_same_repo_fanout_pr(
+    prs: Sequence[dict[str, Any]],
+    *,
+    owner: str,
+    repo_name: str,
+    branch: str,
+    base_branch: str = "main",
+) -> dict[str, Any] | None:
+    """Return the open PR owned by `owner/repo_name` from `branch` into `base_branch`."""
+    expected_owner = owner.casefold()
+    expected_repo = repo_name.casefold()
+    for pr in prs:
+        if not isinstance(pr, dict):
+            continue
+        number = pr.get("number")
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        if pr.get("isCrossRepository") is not False:
+            continue
+        head_owner = pr.get("headRepositoryOwner")
+        head_repo = pr.get("headRepository")
+        if not isinstance(head_owner, dict) or not isinstance(head_repo, dict):
+            continue
+        head_login = head_owner.get("login")
+        head_name = head_repo.get("name")
+        if not isinstance(head_login, str) or not isinstance(head_name, str):
+            continue
+        if head_login.casefold() != expected_owner or head_name.casefold() != expected_repo:
+            continue
+        if pr.get("baseRefName") != base_branch:
+            continue
+        if pr.get("headRefName") != branch:
+            continue
+        return pr
+    return None
+
+
 def open_or_update_fanout_pr(
     repo_root: Path,
     repo: str,
@@ -396,6 +446,7 @@ def open_or_update_fanout_pr(
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> int:
     """Commit `changed_paths` via GitHub Git Data API, open/update PR, and arm auto-merge."""
+    owner, repo_name = _split_repo_slug(repo)
     title, body = build_commit_and_pr_message(bumps, target_versions)
 
     base_sha = run_cmd(
@@ -477,7 +528,7 @@ def open_or_update_fanout_pr(
             run_cmd=run_cmd,
         )
 
-    existing = run_cmd(
+    pr_list_raw = run_cmd(
         [
             "gh",
             "pr",
@@ -486,20 +537,33 @@ def open_or_update_fanout_pr(
             repo,
             "--state",
             "open",
+            "--base",
+            "main",
             "--head",
             branch,
+            "--limit",
+            "100",
             "--json",
-            "number",
-            "--jq",
-            ".[0].number // empty",
+            _PR_LIST_JSON_FIELDS,
         ],
         capture_output=True,
         text=True,
         check=True,
     ).stdout.strip()
+    prs = json.loads(pr_list_raw) if pr_list_raw else []
+    if not isinstance(prs, list):
+        raise TypeError(
+            f"unexpected gh pr list output: expected JSON array, got {type(prs).__name__}"
+        )
+    existing = _select_same_repo_fanout_pr(
+        prs,
+        owner=owner,
+        repo_name=repo_name,
+        branch=branch,
+    )
 
-    if existing:
-        pr_number = int(existing)
+    if existing is not None:
+        pr_number = int(existing["number"])
         run_cmd(
             ["gh", "pr", "edit", str(pr_number), "--repo", repo, "--title", title, "--body", body],
             capture_output=True,
@@ -530,7 +594,18 @@ def open_or_update_fanout_pr(
         pr_number = int(pr_url.rstrip("/").rsplit("/", 1)[-1])
 
     automerge = run_cmd(
-        ["gh", "pr", "merge", str(pr_number), "--repo", repo, "--auto", "--squash"],
+        [
+            "gh",
+            "pr",
+            "merge",
+            str(pr_number),
+            "--repo",
+            repo,
+            "--auto",
+            "--squash",
+            "--match-head-commit",
+            commit_sha,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -539,7 +614,17 @@ def open_or_update_fanout_pr(
         output = f"{automerge.stdout}\n{automerge.stderr}"
         if "is in clean status" in output:
             run_cmd(
-                ["gh", "pr", "merge", str(pr_number), "--repo", repo, "--squash"],
+                [
+                    "gh",
+                    "pr",
+                    "merge",
+                    str(pr_number),
+                    "--repo",
+                    repo,
+                    "--squash",
+                    "--match-head-commit",
+                    commit_sha,
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
