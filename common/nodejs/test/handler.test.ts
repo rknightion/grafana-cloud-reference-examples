@@ -24,6 +24,22 @@ function sqsRecord(messageId: string, body: unknown): Record<string, unknown> {
   };
 }
 
+function eventBridgeCreated(key: string, bucket = 'acme-logs', size = 9): Record<string, unknown> {
+  return {
+    'detail-type': 'Object Created',
+    detail: { bucket: { name: bucket }, object: { key, size } },
+  };
+}
+
+function captureStdout(): { lines: string[]; restore: () => void } {
+  const lines: string[] = [];
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    return true;
+  });
+  return { lines, restore: () => spy.mockRestore() };
+}
+
 describe('parseEvent', () => {
   it('handles a direct S3 notification', () => {
     const messages = parseEvent({ Records: [s3Record('logs/app.log')] });
@@ -56,6 +72,35 @@ describe('parseEvent', () => {
     // assumes Records exists crashes on the first event after deploy.
     const body = { Service: 'Amazon S3', Event: 's3:TestEvent', Bucket: 'acme-logs' };
     expect(parseEvent({ Records: [sqsRecord('m-1', body)] })).toEqual([]);
+  });
+
+  it('ignores a direct S3 setup test event', () => {
+    const event = { Service: 'Amazon S3', Event: 's3:TestEvent', Bucket: 'acme-logs' };
+    expect(parseEvent(event)).toEqual([]);
+  });
+
+  it.each([
+    { label: 'missing event', event: { Service: 'Amazon S3' } },
+    { label: 'wrong service', event: { Service: 'Other', Event: 's3:TestEvent' } },
+    { label: 'wrong event', event: { Service: 'Amazon S3', Event: 'ObjectCreated:Put' } },
+    {
+      label: 'invalid records',
+      event: { Service: 'Amazon S3', Event: 's3:TestEvent', Records: null },
+    },
+  ])('rejects malformed direct setup event ($label)', ({ event }) => {
+    expect(() => parseEvent(event)).toThrow(PermanentError);
+  });
+
+  it('does not let setup fields hide direct S3 object records', () => {
+    const event = {
+      Service: 'Amazon S3',
+      Event: 's3:TestEvent',
+      Records: [s3Record('good.log')],
+    };
+    const messages = parseEvent(event);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.messageId).toBeUndefined();
+    expect(messages[0]?.objects[0]?.key).toBe('good.log');
   });
 
   it('reports a poison SQS body as failed rather than dropping it', () => {
@@ -118,17 +163,6 @@ describe('parseEvent', () => {
 
 describe('safe diagnostics', () => {
   const marker = 'fixture-value';
-
-  function captureStdout(): { lines: string[]; restore: () => void } {
-    const lines: string[] = [];
-    const spy = vi
-      .spyOn(process.stdout, 'write')
-      .mockImplementation((chunk: string | Uint8Array) => {
-        lines.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-        return true;
-      });
-    return { lines, restore: () => spy.mockRestore() };
-  }
 
   it.each([
     {
@@ -265,5 +299,98 @@ describe('processMessages', () => {
     );
     expect(outcome.linesShipped).toBe(3);
     expect(outcome.failedMessageIds).toEqual([]);
+  });
+});
+
+describe('direct delivery', () => {
+  const ref = (key: string): S3ObjectRef => ({ bucket: 'b', key });
+  const lowTimeContext = {
+    awsRequestId: 'r',
+    functionName: 'f',
+    getRemainingTimeInMillis: () => 1_000,
+  };
+
+  it('rejects with the original error when a direct S3 object fails', async () => {
+    const marker = 'fixture-value';
+    const cause = new ParseError(`invalid JSON containing ${marker}`);
+    const event = { Records: [s3Record(`${marker}-bad.jsonl`, `${marker}-bucket`)] };
+    const { lines, restore } = captureStdout();
+    try {
+      await expect(processMessages(parseEvent(event), () => Promise.reject(cause))).rejects.toBe(
+        cause,
+      );
+    } finally {
+      restore();
+    }
+
+    expect(lines).toHaveLength(1);
+    const line = lines[0] ?? '';
+    const entry = JSON.parse(line) as {
+      error_type?: string;
+      failure_class?: string;
+      reason?: string;
+    };
+    expect(entry.error_type).toBe('ParseError');
+    expect(entry.failure_class).toBe('permanent');
+    expect(entry.reason).toMatch(/parsed/);
+    expect(line).not.toContain(marker);
+  });
+
+  it('rejects with the original error when a direct EventBridge object fails', async () => {
+    const cause = new RetryableError('downstream unavailable');
+    const event = eventBridgeCreated('logs/bad.log');
+    await expect(processMessages(parseEvent(event), () => Promise.reject(cause))).rejects.toBe(
+      cause,
+    );
+  });
+
+  it.each([
+    { label: 'S3', event: { Records: [s3Record('logs/good.log')] } },
+    { label: 'EventBridge', event: eventBridgeCreated('logs/good.log') },
+  ])('completes for a successful direct $label delivery', async ({ event }) => {
+    const outcome = await processMessages(parseEvent(event), () => Promise.resolve(4));
+    expect(outcome.objectsProcessed).toBe(1);
+    expect(outcome.linesShipped).toBe(4);
+    expect(toResponse(outcome)).toEqual({ batchItemFailures: [] });
+  });
+
+  it.each([
+    { label: 'S3', event: { Records: [s3Record('logs/good.log')] } },
+    { label: 'EventBridge', event: eventBridgeCreated('logs/good.log') },
+  ])(
+    'rejects with RetryableError when a direct $label delivery has no time budget left',
+    async ({ event }) => {
+      const handleObject = vi.fn(() => Promise.resolve(1));
+      await expect(
+        processMessages(parseEvent(event), handleObject, {
+          context: lowTimeContext,
+          timeBudgetMs: 15_000,
+        }),
+      ).rejects.toThrow(RetryableError);
+      expect(handleObject).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects with RetryableError when time runs out before a later direct message', async () => {
+    const handleObject = vi.fn(() => Promise.resolve(1));
+    await expect(
+      processMessages(
+        [{ objects: [ref('queued.log')], messageId: 'm-1' }, { objects: [ref('direct.log')] }],
+        handleObject,
+        { context: lowTimeContext, timeBudgetMs: 15_000 },
+      ),
+    ).rejects.toThrow(RetryableError);
+    expect(handleObject).not.toHaveBeenCalled();
+  });
+
+  it('treats an empty direct message as a no-op even when out of time', async () => {
+    const handleObject = vi.fn(() => Promise.resolve(1));
+    const outcome = await processMessages([{ objects: [] }], handleObject, {
+      context: lowTimeContext,
+      timeBudgetMs: 15_000,
+    });
+    expect(outcome.failedMessageIds).toEqual([]);
+    expect(outcome.objectsProcessed).toBe(0);
+    expect(handleObject).not.toHaveBeenCalled();
   });
 });

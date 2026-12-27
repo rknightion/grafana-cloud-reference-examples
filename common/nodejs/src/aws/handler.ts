@@ -142,6 +142,14 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
 
   const records = event['Records'];
   if (!Array.isArray(records)) {
+    if (
+      !('Records' in event) &&
+      event['Service'] === S3_TEST_EVENT_SERVICE &&
+      event['Event'] === 's3:TestEvent'
+    ) {
+      LOG.info('ignoring s3 test event');
+      return [];
+    }
     throw new PermanentError(
       'unrecognised event shape. Expected an S3 notification, an SQS batch, or an EventBridge S3 event.',
     );
@@ -260,10 +268,15 @@ export interface ProcessOptions {
 }
 
 /**
- * Run `handleObject` over every object, isolating failures per message.
+ * Process objects and report failures to Lambda according to the event source.
  *
- * A failure on one object marks that message failed and every other message in
- * the batch still ships.
+ * SQS object failures are logged and reported by message ID, so other messages
+ * still ship. Without an SQS message ID, the original object error is rethrown:
+ * Lambda uses the invocation result, not the return value, to detect failure.
+ *
+ * When less than `timeBudgetMs` remains, report unstarted SQS messages as
+ * failed or throw `RetryableError` for unstarted direct work, rather than
+ * timing out mid-push.
  */
 export async function processMessages(
   messages: Iterable<SourceMessage>,
@@ -280,7 +293,20 @@ export async function processMessages(
   let outOfTime = false;
 
   for (const message of messages) {
+    if (!outOfTime && options.context !== undefined) {
+      const remaining = options.context.getRemainingTimeInMillis();
+      if (remaining < timeBudgetMs) {
+        LOG.warning('stopping early to avoid timing out', {
+          remaining_ms: remaining,
+          time_budget_ms: timeBudgetMs,
+        });
+        outOfTime = true;
+      }
+    }
     if (outOfTime) {
+      if (message.messageId === undefined && message.objects.length > 0) {
+        throw new RetryableError('not enough time to process a direct object notification');
+      }
       if (message.messageId) outcome.failedMessageIds.push(message.messageId);
       continue;
     }
@@ -292,27 +318,17 @@ export async function processMessages(
       continue;
     }
 
-    const remaining = options.context?.getRemainingTimeInMillis();
-    if (remaining !== undefined && remaining < timeBudgetMs) {
-      LOG.warning('stopping early to preserve the partial-failure response', {
-        remaining_ms: remaining,
-        time_budget_ms: timeBudgetMs,
-      });
-      outOfTime = true;
-      if (message.messageId) outcome.failedMessageIds.push(message.messageId);
-      continue;
-    }
-
     let failed = false;
     for (const ref of message.objects) {
       try {
         outcome.linesShipped += await handleObject(ref);
         outcome.objectsProcessed += 1;
       } catch (cause) {
-        // Deliberately broad: one bad object must not fail the whole batch.
+        // Deliberately broad: one bad object must not fail an SQS batch.
+        LOG.error('object failed', objectFailureFields(cause));
+        if (message.messageId === undefined) throw cause;
         failed = true;
         outcome.objectsFailed += 1;
-        LOG.error('object failed', objectFailureFields(cause));
       }
     }
     if (failed && message.messageId) outcome.failedMessageIds.push(message.messageId);
