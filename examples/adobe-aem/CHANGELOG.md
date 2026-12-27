@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.2...adobe-aem-v0.4.3) (2026-12-27)
+
+
+### Bug fixes
+
+* **aem:** align dashboard import docs and aem_env_id first-run prerequisites ([#354](https://github.com/rknightion/grafana-cloud-reference-examples/issues/354)) ([b379b57](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b379b57544d17f27902de20795ded8d1ebf02b13))
+* classify failed object deliveries without echoing payloads ([#316](https://github.com/rknightion/grafana-cloud-reference-examples/issues/316)) ([0aef219](https://github.com/rknightion/grafana-cloud-reference-examples/commit/0aef219ad8d4cc2d958d8fbbf5819c1438f02a0b))
+* **conformance:** validate example README relative links against packaged bundle files ([#340](https://github.com/rknightion/grafana-cloud-reference-examples/issues/340)) ([b5126b1](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b5126b1d38ad1dfa41af7e4fbce8c44e62667750))
+
 ## [0.4.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.1...adobe-aem-v0.4.2) (2026-12-26)
 
 
