@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-python-v0.3.1...common-python-v0.3.2) (2026-12-27)
+
+
+### Bug fixes
+
+* classify failed object deliveries without echoing payloads ([#316](https://github.com/rknightion/grafana-cloud-reference-examples/issues/316)) ([0aef219](https://github.com/rknightion/grafana-cloud-reference-examples/commit/0aef219ad8d4cc2d958d8fbbf5819c1438f02a0b))
+* **common:** force credential refresh on Loki 401/403 retry after secret rotation ([#345](https://github.com/rknightion/grafana-cloud-reference-examples/issues/345)) ([b8ab63a](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b8ab63a9c097193c7a9dde842e5f986065ee52f3))
+* **credentials:** accept access_policy_token in Python and Node.js secret parsers ([#333](https://github.com/rknightion/grafana-cloud-reference-examples/issues/333)) ([b8f2713](https://github.com/rknightion/grafana-cloud-reference-examples/commit/b8f2713ca2d38cbf5cbe20e6134574a50d807d66))
+* signal direct object delivery failures and accept setup events ([#313](https://github.com/rknightion/grafana-cloud-reference-examples/issues/313)) ([96a03eb](https://github.com/rknightion/grafana-cloud-reference-examples/commit/96a03eb38796fe55b98553370fefdce4bbcdf7bc))
+
 ## [0.3.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-python-v0.3.0...common-python-v0.3.1) (2026-12-26)
 
 
