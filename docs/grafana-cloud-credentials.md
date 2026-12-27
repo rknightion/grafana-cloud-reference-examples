@@ -121,13 +121,14 @@ parameter that has a default, or a credential-shaped environment variable.
 ## Rotating
 
 Update the secret. The credential provider caches the value for 15 minutes by
-default. The Loki client also caches its authorisation header, so an expiry of
-the provider cache alone does not refresh a header used by successful pushes.
+default (`DEFAULT_CACHE_TTL_SECONDS`), and the Loki client consults the provider
+on each push so warm containers pick up a rotated secret once the cache TTL
+expires.
 
-A 401 or 403 on the first attempt clears the header and, if attempts remain,
-retries after looking up the token. That lookup can still return the cached
-secret until its TTL expires. A later 401 or 403 is treated as permanent. A new
-execution environment fetches the current secret on its first push.
+A 401 or 403 forces an immediate credential refresh and retries once, so a
+mid-flight rotation recovers without waiting for the TTL. A subsequent 401 or
+403 is treated as permanent, because a wrong scope on the access policy never
+recovers and retrying it burns the retry budget.
 
 ## Diagnosing a 401 or 403
 

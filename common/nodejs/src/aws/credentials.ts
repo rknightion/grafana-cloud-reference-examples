@@ -122,8 +122,9 @@ export interface CredentialProviderOptions {
 /**
  * Caching resolver for the Grafana Cloud credential.
  *
- * Pass `provider.token` as LokiClient's tokenProvider; the client calls it again
- * after a 401, so a rotated token is picked up without coordination.
+ * Pass `provider.token` as LokiClient's tokenProvider; the client calls it with
+ * `{ force: true }` after a 401 or 403, so a rotated token is fetched
+ * immediately instead of returning the cached value.
  */
 export class CredentialProvider {
   private readonly secretId: string | undefined;
@@ -153,11 +154,16 @@ export class CredentialProvider {
   }
 
   /** Token-only accessor, shaped for LokiClient's tokenProvider parameter. */
-  token = async (): Promise<string> => (await this.resolve()).token;
+  token = async (options?: { readonly force?: boolean }): Promise<string> =>
+    (await this.resolve(options)).token;
 
-  async resolve(options: { force?: boolean } = {}): Promise<GrafanaCloudCredential> {
+  async resolve(options: { readonly force?: boolean } = {}): Promise<GrafanaCloudCredential> {
     const now = Date.now();
-    if (!options.force && this.cached !== undefined && now < this.expiresAt) return this.cached;
+    if (options.force) {
+      this.invalidate();
+    } else if (this.cached !== undefined && now < this.expiresAt) {
+      return this.cached;
+    }
 
     const credential =
       this.secretId === undefined

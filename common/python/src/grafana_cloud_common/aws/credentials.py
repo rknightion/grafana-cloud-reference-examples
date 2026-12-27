@@ -93,8 +93,8 @@ class CredentialProvider:
     """Caching resolver for the Grafana Cloud credential.
 
     Pass ``provider.token`` as ``LokiClient``'s ``token_provider``; the client
-    calls it again after a 401, and a rotated token is picked up without any
-    coordination between the two.
+    calls it with ``force=True`` after a 401 or 403, so a rotated token is
+    fetched immediately instead of returning the cached value.
     """
 
     __slots__ = ("_cached", "_client", "_expires_at", "_secret_id", "_static", "_ttl")
@@ -132,7 +132,9 @@ class CredentialProvider:
     def resolve(self, *, force: bool = False) -> GrafanaCloudCredential:
         """Return the credential, fetching it if the cache is cold or stale."""
         now = time.monotonic()
-        if not force and self._cached is not None and now < self._expires_at:
+        if force:
+            self.invalidate()
+        elif self._cached is not None and now < self._expires_at:
             return self._cached
 
         if self._secret_id is None:
@@ -209,9 +211,9 @@ class CredentialProvider:
             log_reason="Secrets Manager error",
         )
 
-    def token(self) -> str:
+    def token(self, *, force: bool = False) -> str:
         """Token-only accessor, shaped for LokiClient's token_provider parameter."""
-        return self.resolve().token
+        return self.resolve(force=force).token
 
     def invalidate(self) -> None:
         """Drop the cache so the next resolve() refetches."""

@@ -148,7 +148,7 @@ export function groupByLabels(pairs: Iterable<readonly [Labels, LogEntry]>): Str
   return [...grouped.values()].map(({ labels, entries }) => [labels, entries] as Stream);
 }
 
-export type TokenProvider = () => string | Promise<string>;
+export type TokenProvider = (options?: { readonly force?: boolean }) => string | Promise<string>;
 
 /**
  * The request this client actually makes. Narrower than RequestInit on purpose:
@@ -169,7 +169,6 @@ export class LokiClient {
   private readonly config: LokiConfig;
   private readonly tokenProvider: TokenProvider;
   private readonly fetchImpl: FetchLike;
-  private authorization: string | undefined;
 
   constructor(config: LokiConfig, tokenProvider: TokenProvider, fetchImpl?: FetchLike) {
     this.config = config;
@@ -180,12 +179,9 @@ export class LokiClient {
     this.fetchImpl = fetchImpl ?? ((url, init) => fetch(url, init));
   }
 
-  private async authHeader(refresh: boolean): Promise<string> {
-    if (this.authorization === undefined || refresh) {
-      const token = await this.tokenProvider();
-      this.authorization = `Basic ${Buffer.from(`${this.config.tenantId}:${token}`).toString('base64')}`;
-    }
-    return this.authorization;
+  private async authHeader(force: boolean): Promise<string> {
+    const token = force ? await this.tokenProvider({ force: true }) : await this.tokenProvider();
+    return `Basic ${Buffer.from(`${this.config.tenantId}:${token}`).toString('base64')}`;
   }
 
   /**
@@ -238,11 +234,18 @@ export class LokiClient {
     const body = this.config.compress ? gzipSync(payload, { level: 6 }) : payload;
 
     let lastError: Error | undefined;
+    let authorization: string | undefined;
+    let authRefreshed = false;
+    let forceRefresh = false;
     for (let attempt = 1; attempt <= this.config.maxRetries; attempt += 1) {
+      if (authorization === undefined || forceRefresh) {
+        authorization = await this.authHeader(forceRefresh);
+        forceRefresh = false;
+      }
       const headers: Record<string, string> = {
         'content-type': 'application/json',
         'user-agent': 'grafana-cloud-reference-examples/loki-nodejs',
-        authorization: await this.authHeader(attempt > 1),
+        authorization,
       };
       if (this.config.compress) headers['content-encoding'] = 'gzip';
 
@@ -268,7 +271,13 @@ export class LokiClient {
           });
           return lineCount;
         }
-        lastError = await this.classify(response, attempt);
+        const classified = await this.classify(response, attempt, authRefreshed);
+        lastError = classified.error;
+        if (classified.refreshAuth) {
+          authRefreshed = true;
+          forceRefresh = true;
+          authorization = undefined;
+        }
       } catch {
         // An aborted fetch and a DNS failure both land here, and both are worth
         // retrying.
@@ -287,7 +296,11 @@ export class LokiClient {
     );
   }
 
-  private async classify(response: Response, attempt: number): Promise<Error> {
+  private async classify(
+    response: Response,
+    attempt: number,
+    authRefreshed: boolean,
+  ): Promise<{ error: Error; refreshAuth: boolean }> {
     // Drain the body so the connection can be reused. Do not buffer or decode
     // it: Loki can echo submitted data in an error response.
     await response.body?.pipeTo(new WritableStream()).catch(() => undefined);
@@ -297,24 +310,26 @@ export class LokiClient {
     if (RETRYABLE_STATUSES.has(status)) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
       LOG.warning('loki push rejected', { failure_class: 'retryable', status, attempt });
-      return new RetryableError(reason, retryAfter);
+      return { error: new RetryableError(reason, retryAfter), refreshAuth: false };
     }
 
     if (status === 401 || status === 403) {
       // Retry once with a freshly fetched token, in case of rotation, then give
       // up: a wrong scope on the access policy never recovers.
-      if (attempt === 1) {
+      if (!authRefreshed) {
         LOG.warning('loki push unauthorised', { failure_class: 'retryable', status, attempt });
-        this.authorization = undefined;
-        return new RetryableError(reason);
+        return { error: new RetryableError(reason), refreshAuth: true };
       }
-      return new PermanentError(
-        `${reason}. Check the tenant id and that the Cloud Access Policy token carries the logs:write scope.`,
-        status,
-      );
+      return {
+        error: new PermanentError(
+          `${reason}. Check the tenant id and that the Cloud Access Policy token carries the logs:write scope.`,
+          status,
+        ),
+        refreshAuth: false,
+      };
     }
 
-    return new PermanentError(reason, status);
+    return { error: new PermanentError(reason, status), refreshAuth: false };
   }
 
   /**
