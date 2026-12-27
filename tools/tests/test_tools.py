@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any, ClassVar
@@ -1280,3 +1281,249 @@ class TestPackagedBundlePaths:
 
         paths = packager.packaged_bundle_paths(example_dir, manifest, common_tf_modules=modules_dir)
         assert "terraform/main.tf" in paths
+
+
+class TestCommonLibraryReleaseCoupling:
+    """Every non-planned example vendoring a common library must be wired for fan-out."""
+
+    @staticmethod
+    def _python_dep_floor(dependencies: list[str], package_name: str) -> tuple[int, ...] | None:
+        for dep in dependencies:
+            match = re.match(
+                r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*)$",
+                dep,
+            )
+            if match is None:
+                continue
+            normalized = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+            if normalized != package_name:
+                continue
+            spec = match.group(2).strip()
+            floor = re.match(r"^>=\s*(\d+\.\d+\.\d+)$", spec)
+            return tuple(int(part) for part in floor.group(1).split(".")) if floor else None
+        return None
+
+    def test_every_consuming_example_pins_a_common_library_floor(self) -> None:
+        config = json.loads((REPO_ROOT / "release-please-config.json").read_text(encoding="utf-8"))
+        manifest_versions = json.loads(
+            (REPO_ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+        )
+        packages = config["packages"]
+
+        common_py_ver = tuple(
+            int(part)
+            for part in tomllib.loads(
+                (REPO_ROOT / "common" / "python" / "pyproject.toml").read_text(encoding="utf-8")
+            )["project"]["version"].split(".")
+        )
+        common_js_ver = tuple(
+            int(part)
+            for part in json.loads(
+                (REPO_ROOT / "common" / "nodejs" / "package.json").read_text(encoding="utf-8")
+            )["version"].split(".")
+        )
+
+        for example_dir in sorted((REPO_ROOT / "examples").iterdir()):
+            manifest_path = example_dir / "example.yaml"
+            if not manifest_path.is_file():
+                continue
+            manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("status") == "planned":
+                continue
+
+            pkg_key = f"examples/{example_dir.name}"
+            assert pkg_key in packages, f"{pkg_key} missing from release-please-config.json"
+            assert pkg_key in manifest_versions, (
+                f"{pkg_key} missing from .release-please-manifest.json"
+            )
+
+            runtime = str((manifest.get("runtime") or {}).get("identifier", ""))
+            if runtime.startswith("python"):
+                pyproject = tomllib.loads(
+                    (example_dir / "pyproject.toml").read_text(encoding="utf-8")
+                )
+                deps = pyproject["project"].get("dependencies", [])
+                floor = self._python_dep_floor(deps, "grafana-cloud-common")
+                assert floor is not None, (
+                    f"{pkg_key}/pyproject.toml must pin grafana-cloud-common>=X.Y.Z "
+                    f"so common-python releases fan out to it"
+                )
+                assert floor <= common_py_ver
+
+            pkg_json_path = example_dir / "package.json"
+            if pkg_json_path.is_file():
+                pkg_json = json.loads(pkg_json_path.read_text(encoding="utf-8"))
+                deps = pkg_json.get("dependencies", {})
+                if "@grafana-cloud/common" in deps:
+                    floor_match = re.match(r"^>=\s*(\d+\.\d+\.\d+)$", deps["@grafana-cloud/common"])
+                    assert floor_match is not None, (
+                        f"{pkg_key}/package.json must pin @grafana-cloud/common to >=X.Y.Z"
+                    )
+                    js_floor = tuple(int(part) for part in floor_match.group(1).split("."))
+                    assert js_floor <= common_js_ver
+
+    def test_conformance_rejects_unpinned_common_dependency(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (tmp_path / "common" / "python").mkdir(parents=True)
+        (tmp_path / "common" / "python" / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-common"\nversion = "0.3.1"\n', encoding="utf-8"
+        )
+        (tmp_path / "common" / "nodejs").mkdir(parents=True)
+        (tmp_path / "common" / "nodejs" / "package.json").write_text(
+            '{"name": "@grafana-cloud/common", "version": "0.2.1"}\n', encoding="utf-8"
+        )
+        (tmp_path / "common" / "cloudformation" / "templates").mkdir(parents=True)
+        (tmp_path / "common" / "cloudformation" / "conformance.yaml").write_text(
+            (REPO_ROOT / "common" / "cloudformation" / "conformance.yaml").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "common" / "schemas").mkdir(parents=True)
+        (tmp_path / "common" / "schemas" / "example.schema.json").write_text(
+            (REPO_ROOT / "common" / "schemas" / "example.schema.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+        example = tmp_path / "examples" / "demo-app"
+        for sub in ("src/demo_app", "tests", "terraform", "cloudformation"):
+            (example / sub).mkdir(parents=True)
+        (example / "src" / "demo_app" / "handler.py").write_text(
+            "from grafana_cloud_common import get_logger\n", encoding="utf-8"
+        )
+        (example / "tests" / "test_demo.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+        (example / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-example-demo-app"\nversion = "0.1.0"\n'
+            'dependencies = ["grafana-cloud-common>=0.3.1"]\n',
+            encoding="utf-8",
+        )
+        (example / "example.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "name": "demo-app",
+                    "title": "Demo application",
+                    "summary": "Demo application shipping logs to Grafana Cloud Loki.",
+                    "status": "alpha",
+                    "platform": "aws",
+                    "deliverable": "lambda-zip",
+                    "runtime": {"identifier": "python3.15", "architecture": "arm64"},
+                    "lambda": {"handler": "demo_app.handler.lambda_handler", "package_root": "src"},
+                    "destinations": ["grafana-cloud-loki"],
+                    "iac": {
+                        "terraform": "terraform",
+                        "cloudformation": "cloudformation/template.yaml",
+                    },
+                    "release": {"component": "demo-app"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        readme_body = (
+            "# Demo\n\n"
+            + "\n".join(conformance.REQUIRED_README_HEADINGS).replace(
+                "## Check it worked",
+                "See `EventBridgePrerequisite`.\n\n## Check it worked",
+            )
+            + "\n"
+        )
+        (example / "README.md").write_text(readme_body, encoding="utf-8")
+        (tmp_path / "docs" / "examples").mkdir(parents=True)
+        (tmp_path / "docs" / "examples" / "demo-app.md").write_text(readme_body, encoding="utf-8")
+        (example / "terraform" / "variables.tf").write_text(
+            'variable "runtime" {\n  type = string\n  default = "python3.15"\n}\n'
+            'variable "architecture" {\n  type = string\n  default = "arm64"\n}\n',
+            encoding="utf-8",
+        )
+        (example / "cloudformation" / "template.yaml").write_text(
+            (REPO_ROOT / "examples" / "generic-s3" / "cloudformation" / "template.yaml").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+
+        (tmp_path / "README.md").write_text(
+            "| [`demo-app`](examples/demo-app) | Demo | `python3.15` | alpha |\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+        (tmp_path / "package-lock.json").write_text(
+            '{"packages": {"common/nodejs": {"version": "0.2.1"}}}\n', encoding="utf-8"
+        )
+        py_jsonpath = "$.package[?(@.name.value=='grafana-cloud-common')].version"
+        ex_jsonpath = "$.package[?(@.name.value=='grafana-cloud-example-demo-app')].version"
+        (tmp_path / "release-please-config.json").write_text(
+            json.dumps(
+                {
+                    "packages": {
+                        "common/python": {
+                            "component": "common-python",
+                            "release-type": "python",
+                            "extra-files": [
+                                "pyproject.toml",
+                                {
+                                    "type": "toml",
+                                    "path": "/uv.lock",
+                                    "jsonpath": py_jsonpath,
+                                },
+                            ],
+                        },
+                        "common/nodejs": {
+                            "component": "common-nodejs",
+                            "release-type": "node",
+                            "extra-files": [
+                                {
+                                    "type": "json",
+                                    "path": "/package-lock.json",
+                                    "jsonpath": "$.packages['common/nodejs'].version",
+                                }
+                            ],
+                        },
+                        "examples/demo-app": {
+                            "component": "demo-app",
+                            "release-type": "python",
+                            "extra-files": [
+                                "pyproject.toml",
+                                {
+                                    "type": "toml",
+                                    "path": "/uv.lock",
+                                    "jsonpath": ex_jsonpath,
+                                },
+                            ],
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / ".release-please-manifest.json").write_text(
+            '{"common/python": "0.3.1", "common/nodejs": "0.2.1", "examples/demo-app": "0.1.0"}\n',
+            encoding="utf-8",
+        )
+
+        monkeypatch.setattr(conformance, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(conformance, "EXAMPLES_DIR", tmp_path / "examples")
+        monkeypatch.setattr(
+            conformance, "RELEASE_CONFIG_PATH", tmp_path / "release-please-config.json"
+        )
+        monkeypatch.setattr(
+            conformance, "SCHEMA_PATH", tmp_path / "common" / "schemas" / "example.schema.json"
+        )
+        monkeypatch.setattr(
+            conformance,
+            "CONFORMANCE_PATH",
+            tmp_path / "common" / "cloudformation" / "conformance.yaml",
+        )
+
+        assert conformance.main([]) == 0, capsys.readouterr().err
+
+        (example / "pyproject.toml").write_text(
+            '[project]\nname = "grafana-cloud-example-demo-app"\nversion = "0.1.0"\n'
+            'dependencies = ["grafana-cloud-common"]\n',
+            encoding="utf-8",
+        )
+        assert conformance.main([]) == 1
+        assert "grafana-cloud-common" in capsys.readouterr().err
