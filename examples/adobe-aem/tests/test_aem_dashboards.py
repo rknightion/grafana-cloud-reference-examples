@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 DASHBOARDS = Path(__file__).resolve().parent.parent / "dashboards"
+EXAMPLE_ROOT = DASHBOARDS.parent
 
 # Fields this example puts in structured metadata. A metadata field inside a
 # `{}` stream selector matches nothing - no error, no warning, just an empty
@@ -239,3 +240,163 @@ class TestQueries:
         for title, expr in queries(load(path)["spec"]):
             for stage in ("| json", "| logfmt", "| regexp", "| pattern"):
                 assert stage not in expr, f"{path.name}: panel {title!r} uses {stage}"
+
+
+def _tfvars_strings() -> dict[str, str]:
+    text = (EXAMPLE_ROOT / "terraform" / "terraform.tfvars.example").read_text(encoding="utf-8")
+    return dict(re.findall(r'^([a-z_]+)\s*=\s*"([^"]*)"', text, re.MULTILINE))
+
+
+def _cfn_parameters() -> dict[str, str]:
+    rows = json.loads(
+        (EXAMPLE_ROOT / "cloudformation" / "parameters.example.json").read_text(encoding="utf-8")
+    )
+    return {row["ParameterKey"]: row["ParameterValue"] for row in rows}
+
+
+def _tf_variable_block(name: str) -> str:
+    text = (EXAMPLE_ROOT / "terraform" / "variables.tf").read_text(encoding="utf-8")
+    match = re.search(rf'variable\s+"{re.escape(name)}"\s*\{{(.*?)\n\}}', text, re.DOTALL)
+    assert match is not None, f"missing Terraform variable {name}"
+    return match.group(1)
+
+
+def _cfn_parameter_block(name: str) -> str:
+    text = (EXAMPLE_ROOT / "cloudformation" / "template.yaml").read_text(encoding="utf-8")
+    match = re.search(
+        rf"^  {re.escape(name)}:\n(.*?)(?=\n  [A-Z]|\nResources:)", text, re.MULTILINE | re.DOTALL
+    )
+    assert match is not None, f"missing CloudFormation parameter {name}"
+    return match.group(1)
+
+
+def _dashboard_variable(path: Path, name: str) -> dict[str, Any]:
+    for variable in load(path)["spec"]["variables"]:
+        if variable["spec"]["name"] == name:
+            spec: dict[str, Any] = variable["spec"]
+            return spec
+    raise AssertionError(f"{path.name}: missing variable {name!r}")
+
+
+class TestStarterContract:
+    def test_first_run_service_selection_agrees_with_starter_configs(self) -> None:
+        tf_starter = _tfvars_strings()["service_name"]
+        cfn_starter = _cfn_parameters()["ServiceName"]
+
+        tf_default_match = re.search(
+            r'^\s*default\s*=\s*"([^"]*)"', _tf_variable_block("service_name"), re.MULTILINE
+        )
+        assert tf_default_match is not None
+        tf_default = tf_default_match.group(1)
+
+        cfn_default_match = re.search(
+            r"^\s*Default:\s*(\S+)", _cfn_parameter_block("ServiceName"), re.MULTILINE
+        )
+        assert cfn_default_match is not None
+        cfn_default = cfn_default_match.group(1).strip('"')
+
+        for path in dashboard_files():
+            current = _dashboard_variable(path, "service")["current"]
+            assert current["text"] == current["value"]
+            assert {tf_starter, cfn_starter, tf_default, cfn_default} == {current["value"]}
+
+    def test_starter_deployments_satisfy_dashboard_default_filters(self) -> None:
+        from adobe_aem.classify import (
+            DEFAULT_KEY_PATTERN,
+            compile_key_pattern,
+            from_key,
+            log_type_from_name,
+            tier_from_name,
+        )
+        from adobe_aem.labels import build_labels
+
+        tf_starter = _tfvars_strings()
+        cfn_starter = _cfn_parameters()
+        readme = (EXAMPLE_ROOT / "README.md").read_text(encoding="utf-8")
+        cfn_cli_env = re.search(r"AemEnvId=([A-Za-z0-9_-]+)", readme)
+        assert cfn_cli_env is not None and cfn_cli_env.group(1)
+        assert tf_starter["aem_env_id"]
+        assert cfn_starter["AemEnvId"]
+
+        coordinates = from_key(
+            "aem/author_aemaccess_2026-07-24.log", compile_key_pattern(DEFAULT_KEY_PATTERN)
+        )
+        log_type = log_type_from_name(coordinates["log_type"])
+        tier = tier_from_name(coordinates["tier"])
+
+        unlabelled = build_labels(
+            service_name=tf_starter["service_name"],
+            log_type=log_type,
+            tier=tier,
+            coordinates=coordinates,
+            default_env_id="",
+        )
+        assert "aem_env_id" not in unlabelled, "empty aem_env_id must omit the label"
+
+        starter_sets = (
+            (
+                "terraform",
+                tf_starter["service_name"],
+                tf_starter["aem_program_id"],
+                tf_starter["aem_env_id"],
+                tf_starter["aem_env_type"],
+            ),
+            (
+                "cloudformation",
+                cfn_starter["ServiceName"],
+                cfn_starter["AemProgramId"],
+                cfn_starter["AemEnvId"],
+                cfn_starter["AemEnvType"],
+            ),
+        )
+        for path in dashboard_files():
+            service_val = _dashboard_variable(path, "service")["current"]["value"]
+            env_all = _dashboard_variable(path, "env_id")["allValue"]
+            tier_all = _dashboard_variable(path, "tier")["allValue"]
+            for source, service_name, program_id, env_id, env_type in starter_sets:
+                labels = build_labels(
+                    service_name=service_name,
+                    log_type=log_type,
+                    tier=tier,
+                    coordinates=coordinates,
+                    default_program_id=program_id,
+                    default_env_id=env_id,
+                    default_env_type=env_type,
+                )
+                assert labels["service_name"] == service_val, (
+                    f"{path.name}: {source} service mismatch"
+                )
+                assert re.fullmatch(env_all, labels.get("aem_env_id", "")), (
+                    f"{path.name}: {source} env_id excluded"
+                )
+                assert re.fullmatch(tier_all, labels.get("aem_tier", "")), (
+                    f"{path.name}: {source} tier excluded"
+                )
+
+    def test_readme_imports_both_dashboards_and_iac_states_env_prerequisite(self) -> None:
+        readme = (EXAMPLE_ROOT / "README.md").read_text(encoding="utf-8")
+        prereqs = readme.split("## What you need before you start", 1)[1].split("\n## ", 1)[0]
+        import_section = readme.split("### Import the dashboards", 1)[1].split("\n## ", 1)[0]
+        for path in dashboard_files():
+            assert f"dashboards/{path.name}" in import_section
+        assert "aem_env_id" in prereqs and "All" in prereqs
+        assert "aem_env_id" in import_section and "All" in import_section
+
+        outputs = (EXAMPLE_ROOT / "terraform" / "outputs.tf").read_text(encoding="utf-8")
+        dash_output = re.search(r'output\s+"dashboard_variables"\s*\{(.*?)\n\}', outputs, re.DOTALL)
+        assert dash_output is not None
+        assert "simply offers no choice" not in dash_output.group(1)
+        assert "exclude" in dash_output.group(1).lower()
+
+        tf_env_block = _tf_variable_block("aem_env_id")
+        assert "All" in tf_env_block and "exclude" in tf_env_block.lower()
+
+        cfn_env_block = _cfn_parameter_block("AemEnvId")
+        assert "worth setting" not in cfn_env_block
+        assert "All" in cfn_env_block and "exclude" in cfn_env_block.lower()
+
+        tfvars = (EXAMPLE_ROOT / "terraform" / "terraform.tfvars.example").read_text(
+            encoding="utf-8"
+        )
+        assert "worth setting" not in tfvars
+        assert "All" in tfvars and "exclude" in tfvars.lower()

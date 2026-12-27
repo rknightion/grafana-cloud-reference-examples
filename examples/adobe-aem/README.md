@@ -66,6 +66,9 @@ but upload the function code and wire S3 events differently.
 2. **Your Cloud Manager program and environment ids.** They look like `p12345`
    and `e67890`. If you cannot find them in Cloud Manager, read them off any pod
    name in the logs - the format is `cm-p12345-e67890-aem-author-<hash>-<pod>`.
+   The shipped dashboards require `aem_env_id` (Terraform) or `AemEnvId`
+   (CloudFormation) even for a single environment, because their **All** filter
+   excludes logs without that label.
 
 3. **An example object key from the bucket.** You will very likely need to set
    `key_pattern`, so look at a real key first:

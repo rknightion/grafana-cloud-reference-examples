@@ -43,12 +43,12 @@ output "loki_query" {
 output "dashboard_variables" {
   description = <<-EOT
     What to set the shipped dashboards' variables to. They are driven by
-    label_values, so a label this deployment leaves empty simply offers no
-    choice for that variable.
+    label_values, and their All filter excludes logs without aem_env_id even
+    for a single environment.
   EOT
   value = {
     service = var.service_name
-    env_id  = var.aem_env_id != "" ? var.aem_env_id : "(not set; the variable will list nothing)"
+    env_id  = var.aem_env_id != "" ? var.aem_env_id : "(not set; dashboards exclude logs without aem_env_id unless key_pattern extracts it)"
     tier    = var.aem_tier != "" ? var.aem_tier : "(from the object key)"
   }
 }
