@@ -619,6 +619,58 @@ class TestReadmeContract:
         conformance.check_readme(example, manifest, report)
         assert report.ok, report.failures
 
+    @pytest.mark.parametrize(
+        ("readme_body", "expected_path"),
+        [
+            ("[source][ref]\n\n[ref]: src/app/handler.py\n", "src/app/handler.py"),
+            ('[loadgen][ref]\n\n[ref]: <./dev/loadgen.py> "Load generator"\n', "dev/loadgen.py"),
+            (
+                "[missing][ref]\n\n[ref]:\n  terraform/does-not-exist.tf\n",
+                "terraform/does-not-exist.tf",
+            ),
+            (
+                "[docs][escape]\n\n[escape]: ../../docs/loki-ingestion.md 'Docs'\n",
+                "../../docs/loki-ingestion.md",
+            ),
+        ],
+    )
+    def test_reference_style_link_to_unshipped_file_fails(
+        self, tmp_path: Path, readme_body: str, expected_path: str
+    ) -> None:
+        """Reference-style links to unshipped or escaping files are dead in the release zip."""
+        report = conformance.Report()
+        example, manifest = self._packaged_example(
+            tmp_path, f"# Title\n\n{self.HEADINGS}\n\n{readme_body}"
+        )
+        conformance.check_readme(example, manifest, report)
+        assert not report.ok
+        assert any(expected_path in failure for failure in report.failures)
+
+    def test_reference_style_links_footnotes_and_code_examples_pass(self, tmp_path: Path) -> None:
+        readme = (
+            f"# Title\n\n{self.HEADINGS}\n\n"
+            "See [tf], [cfn][cfn-ref], [docs][], [anchor][anchor-ref], and note[^1].\n\n"
+            "Inline example: `[not-shipped](src/app/handler.py)` "
+            "and `[not-shipped]: dev/loadgen.py`.\n\n"
+            "```markdown\n"
+            "[fenced](src/app/handler.py)\n"
+            "[fenced-ref]: tests/test_handler.py\n"
+            "```\n\n"
+            "~~~\n"
+            "[tilde-fenced](fixtures/sample.log)\n"
+            "[tilde-ref]: screenshots/view.png\n"
+            "~~~\n\n"
+            '[tf]: ./terraform/main.tf "Terraform"\n'
+            "[cfn-ref]: <cloudformation/template.yaml> 'Template'\n"
+            "[docs]: https://example.com/docs (External docs)\n"
+            "[anchor-ref]: #what-you-need-before-you-start\n"
+            "[^1]: Explanation referencing unshipped files in plain prose.\n"
+        )
+        report = conformance.Report()
+        example, manifest = self._packaged_example(tmp_path, readme)
+        conformance.check_readme(example, manifest, report)
+        assert report.ok, report.failures
+
     def test_a_planned_example_is_not_exempt_from_the_link_rule(self, tmp_path: Path) -> None:
         """A broken link is broken whether or not the code exists yet."""
         report = conformance.Report()
@@ -1113,10 +1165,10 @@ class TestRuntimeAndArchitectureAgreement:
 
 
 class TestPackagedBundlePaths:
-    def test_packaged_bundle_paths_matches_built_archive(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The conformance path index must match what `package_example.package` ships."""
+    @staticmethod
+    def _scaffold_bundle_example(
+        tmp_path: Path, readme: str = "# Example\n"
+    ) -> tuple[Path, Path, dict[str, Any]]:
         modules_dir = tmp_path / "common-modules"
         (modules_dir / "demo-mod").mkdir(parents=True)
         (modules_dir / "demo-mod" / "main.tf").write_text("", encoding="utf-8")
@@ -1143,7 +1195,7 @@ class TestPackagedBundlePaths:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
 
-        (example_dir / "README.md").write_text("# Example\n", encoding="utf-8")
+        (example_dir / "README.md").write_text(readme, encoding="utf-8")
         (example_dir / "pyproject.toml").write_text(
             '[project]\nname = "an-example"\nversion = "0.1.0"\n', encoding="utf-8"
         )
@@ -1155,8 +1207,14 @@ class TestPackagedBundlePaths:
             "lambda": {"handler": "an_example.handler.lambda_handler", "package_root": "src"},
             "iac": {"terraform": "terraform", "cloudformation": "cloudformation/template.yaml"},
         }
-
         (tmp_path / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
+        return example_dir, modules_dir, manifest
+
+    def test_packaged_bundle_paths_matches_built_archive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The conformance path index must match what `package_example.package` ships."""
+        example_dir, modules_dir, manifest = self._scaffold_bundle_example(tmp_path)
         monkeypatch.setattr(packager, "REPO_ROOT", tmp_path)
         monkeypatch.setattr(packager, "_install_third_party", lambda _ex, _dir: None)
         monkeypatch.setattr(packager, "COMMON_TF_MODULES", modules_dir)
@@ -1170,3 +1228,55 @@ class TestPackagedBundlePaths:
             example_dir, manifest, common_tf_modules=modules_dir
         ) - {"."}
         assert actual == expected
+
+    def test_packaged_bundle_paths_follows_symlinked_directories_and_readme_links(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Files copied through symlinked directories must appear in the index and README check."""
+        headings = "\n".join(conformance.REQUIRED_README_HEADINGS)
+        readme = (
+            f"# Example\n\n{headings}\n\n"
+            "See [extra](terraform/linked/extra.tf) and [nested](terraform/linked/nested/sub.tf).\n"
+            "Also [alias][alias-ref].\n\n"
+            "[alias-ref]: terraform/alias/extra.tf\n"
+        )
+        example_dir, modules_dir, manifest = self._scaffold_bundle_example(tmp_path, readme=readme)
+
+        shared_tf = tmp_path / "shared-tf"
+        (shared_tf / "nested").mkdir(parents=True)
+        (shared_tf / "extra.tf").write_text("# extra\n", encoding="utf-8")
+        (shared_tf / "nested" / "sub.tf").write_text("# nested\n", encoding="utf-8")
+        (example_dir / "terraform" / "linked").symlink_to(shared_tf)
+        (example_dir / "terraform" / "alias").symlink_to(shared_tf)
+
+        monkeypatch.setattr(packager, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(packager, "_install_third_party", lambda _ex, _dir: None)
+        monkeypatch.setattr(packager, "COMMON_TF_MODULES", modules_dir)
+
+        archive = packager.package(packager.Example(example_dir, manifest), tmp_path / "dist")
+        prefix = "an-example-0.1.0/"
+        with zipfile.ZipFile(archive) as handle:
+            actual = {name.removeprefix(prefix).rstrip("/") for name in handle.namelist()}
+
+        expected = packager.packaged_bundle_paths(
+            example_dir, manifest, common_tf_modules=modules_dir
+        ) - {"."}
+        assert "terraform/linked/extra.tf" in expected
+        assert "terraform/linked/nested/sub.tf" in expected
+        assert "terraform/alias/extra.tf" in expected
+        assert actual == expected
+
+        report = conformance.Report()
+        conformance.check_readme(example_dir, manifest, report)
+        assert report.ok, report.failures
+
+    def test_packaged_bundle_paths_avoids_symlink_cycles(self, tmp_path: Path) -> None:
+        """Symlink cycles in a source tree must not cause infinite recursion."""
+        example_dir, modules_dir, manifest = self._scaffold_bundle_example(tmp_path)
+        tf_dir = example_dir / "terraform"
+        (tf_dir / "self-loop").symlink_to(tf_dir)
+        (tf_dir / "sub").mkdir()
+        (tf_dir / "sub" / "parent-loop").symlink_to(tf_dir)
+
+        paths = packager.packaged_bundle_paths(example_dir, manifest, common_tf_modules=modules_dir)
+        assert "terraform/main.tf" in paths

@@ -211,10 +211,28 @@ def _collect_copied_tree_paths(
 ) -> set[str]:
     """Return bundle-relative file and directory paths that `copy_tree` emits."""
     paths: set[str] = {target_prefix}
-    for root, dirs, files in os.walk(source_dir):
+    root_stat = source_dir.stat()
+    ancestors_by_path: dict[Path, frozenset[tuple[int, int]]] = {
+        Path("."): frozenset({(root_stat.st_dev, root_stat.st_ino)})
+    }
+    for root, dirs, files in os.walk(source_dir, followlinks=True):
         rel_root = Path(root).relative_to(source_dir)
+        ancestors = ancestors_by_path[rel_root]
         ignored_dirs = _ignore(root, dirs)
-        dirs[:] = sorted(d for d in dirs if d not in ignored_dirs)
+        kept_dirs: list[str] = []
+        for dirname in sorted(dirs):
+            if dirname in ignored_dirs:
+                continue
+            try:
+                st = (Path(root) / dirname).stat()
+            except OSError:
+                continue
+            dir_id = (st.st_dev, st.st_ino)
+            if dir_id in ancestors:
+                continue
+            kept_dirs.append(dirname)
+            ancestors_by_path[rel_root / dirname] = ancestors | {dir_id}
+        dirs[:] = kept_dirs
         ignored_files = _ignore(root, files)
         for dirname in dirs:
             paths.add(f"{target_prefix}/{(rel_root / dirname).as_posix()}")
