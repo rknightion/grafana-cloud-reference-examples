@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.3.2...generic-s3-v0.4.0) (2026-12-27)
+
+
+### Features
+
+* **release:** fan out shared common library releases to example bundles ([#352](https://github.com/rknightion/grafana-cloud-reference-examples/issues/352)) ([ff0b4a1](https://github.com/rknightion/grafana-cloud-reference-examples/commit/ff0b4a14b0eaa650c72e562449171072cce7846f))
+
+
+### Bug fixes
+
+* classify failed object deliveries without echoing payloads ([#316](https://github.com/rknightion/grafana-cloud-reference-examples/issues/316)) ([0aef219](https://github.com/rknightion/grafana-cloud-reference-examples/commit/0aef219ad8d4cc2d958d8fbbf5819c1438f02a0b))
+
 ## [0.3.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.3.1...generic-s3-v0.3.2) (2026-12-26)
 
 
