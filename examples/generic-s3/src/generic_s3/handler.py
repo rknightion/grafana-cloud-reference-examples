@@ -53,7 +53,7 @@ RECORD_FORMAT_OVERRIDE = os.environ.get("RECORD_FORMAT", "auto").strip().lower()
 # Optional timestamp extraction, for JSONL and CSV records that carry their own
 # event time. Left unset, every line is stamped with ingestion time.
 TIMESTAMP_FIELD = (os.environ.get("TIMESTAMP_FIELD") or "").strip() or None
-TIMESTAMP_FORMAT = (os.environ.get("TIMESTAMP_FORMAT") or "rfc3339").strip().lower()
+TIMESTAMP_FORMAT = (os.environ.get("TIMESTAMP_FORMAT") or "rfc3339").strip()
 
 # Enforced here rather than at the event source, because an EventBridge rule
 # cannot AND a suffix matcher onto a prefix matcher - multiple matchers on one
@@ -114,7 +114,7 @@ def _parse_timestamp(raw: object) -> int | None:
         return None
     text = str(raw)
     try:
-        match TIMESTAMP_FORMAT:
+        match TIMESTAMP_FORMAT.lower():
             case "epoch_s":
                 return int(float(text) * 1_000_000_000)
             case "epoch_ms":
