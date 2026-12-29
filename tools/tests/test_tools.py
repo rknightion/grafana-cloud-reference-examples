@@ -1411,12 +1411,8 @@ class TestCommonLibraryReleaseCoupling:
                     js_floor = tuple(int(part) for part in floor_match.group(1).split("."))
                     assert js_floor <= common_js_ver
 
-    def test_conformance_rejects_unpinned_common_dependency(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
+    @pytest.fixture
+    def demo_app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (tmp_path / "common" / "python").mkdir(parents=True)
         (tmp_path / "common" / "python" / "pyproject.toml").write_text(
             '[project]\nname = "grafana-cloud-common"\nversion = "0.3.1"\n', encoding="utf-8"
@@ -1566,16 +1562,55 @@ class TestCommonLibraryReleaseCoupling:
             "CONFORMANCE_PATH",
             tmp_path / "common" / "cloudformation" / "conformance.yaml",
         )
+        return example
 
+    def test_conformance_rejects_unpinned_common_dependency(
+        self, demo_app: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         assert conformance.main([]) == 0, capsys.readouterr().err
 
-        (example / "pyproject.toml").write_text(
+        (demo_app / "pyproject.toml").write_text(
             '[project]\nname = "grafana-cloud-example-demo-app"\nversion = "0.1.0"\n'
             'dependencies = ["grafana-cloud-common"]\n',
             encoding="utf-8",
         )
         assert conformance.main([]) == 1
         assert "grafana-cloud-common" in capsys.readouterr().err
+
+    def test_conformance_rejects_stale_shared_terraform_module_digest(
+        self, demo_app: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        module_root = tmp_path / "common" / "terraform" / "modules"
+        used_module = module_root / "used"
+        used_module.mkdir(parents=True)
+        module_file = used_module / "main.tf"
+        module_file.write_text('output "value" { value = "before" }\n', encoding="utf-8")
+        (demo_app / "terraform" / "main.tf").write_text(
+            'module "used" {\n  source = "../../../common/terraform/modules/used"\n}\n',
+            encoding="utf-8",
+        )
+
+        assert conformance.main([]) == 1, "lint accepted a shared module without a digest"
+        marker = demo_app / "terraform-modules.sha256"
+        label = "examples/demo-app/terraform-modules.sha256"
+        assert label in capsys.readouterr().err
+        assert conformance.main(["--update-terraform-digests"]) == 0
+        before = marker.read_bytes()
+        assert conformance.main([]) == 0, capsys.readouterr().err
+
+        unused_module = module_root / "unused"
+        unused_module.mkdir()
+        (unused_module / "main.tf").write_text("# not vendored\n", encoding="utf-8")
+        (used_module / ".terraform.lock.hcl").write_text("# local lockfile\n", encoding="utf-8")
+        assert conformance.main([]) == 0, capsys.readouterr().err
+
+        module_file.write_text('output "value" { value = "after" }\n', encoding="utf-8")
+        assert conformance.main([]) == 1
+        assert label in capsys.readouterr().err
+        assert marker.read_bytes() == before
+        assert conformance.main(["--update-terraform-digests"]) == 0
+        assert marker.read_bytes() != before
+        assert conformance.main([]) == 0, capsys.readouterr().err
 
 
 class TestFanoutCommonRelease:
