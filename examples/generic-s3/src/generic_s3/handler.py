@@ -119,7 +119,11 @@ def _parse_timestamp(raw: object) -> int | None:
             case "epoch_s":
                 return int(float(text) * 1_000_000_000)
             case "epoch_ms":
-                return int(float(text) * 1_000_000)
+                try:
+                    return int(text) * 1_000_000
+                except ValueError:
+                    # Keep accepting fractional and scientific notation.
+                    return int(float(text) * 1_000_000)
             case "epoch_us":
                 try:
                     return int(text) * 1_000
