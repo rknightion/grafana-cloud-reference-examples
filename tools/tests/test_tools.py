@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -1164,6 +1165,53 @@ class TestRuntimeAndArchitectureAgreement:
         conformance.check_runtime_agreement(example_dir, manifest, rules, report)
         assert not report.ok
         assert any("architecture" in f.lower() for f in report.failures)
+
+
+def test_packaged_terraform_rejects_aws_v5(tmp_path: Path) -> None:
+    terraform = shutil.which("terraform")
+    assert terraform is not None, "Terraform is required to check provider resolution"
+    cli_config = tmp_path / "terraform.rc"
+    cli_config.touch()
+    env = {"HOME": str(tmp_path), "TF_CLI_CONFIG_FILE": str(cli_config), "CHECKPOINT_DISABLE": "1"}
+
+    lambda_zip = tmp_path / "lambda.zip"
+    lambda_zip.touch()
+    bundle = tmp_path / "bundle"
+    packager.build_terraform(
+        packager.load_example("docdb-connection-attribution"), bundle, lambda_zip
+    )
+    root = bundle / "terraform"
+
+    # The lock command checks versions and hashes, but never runs the provider.
+    # A local mirror with only v5 reproduces the resolver choice without a download.
+    mirror = tmp_path / "mirror"
+    provider_dir = mirror / "registry.terraform.io" / "hashicorp" / "aws"
+    provider_dir.mkdir(parents=True)
+    with zipfile.ZipFile(
+        provider_dir / "terraform-provider-aws_5.100.0_linux_amd64.zip", "w"
+    ) as zip_:
+        zip_.writestr("terraform-provider-aws_v5.100.0", "not an executable")
+
+    subprocess.run([terraform, "get", "-no-color"], cwd=root, env=env, check=True, timeout=15)
+    lock = subprocess.run(
+        [
+            terraform,
+            "providers",
+            "lock",
+            "-no-color",
+            "-platform=linux_amd64",
+            f"-fs-mirror={mirror}",
+        ],
+        cwd=root,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert lock.returncode != 0, "packaged Terraform accepted AWS provider v5"
+    diagnostic = " ".join(lock.stderr.split())
+    assert "no available releases match the given constraints" in diagnostic, lock.stderr
 
 
 class TestPackagedBundlePaths:

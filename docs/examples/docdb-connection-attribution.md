@@ -95,7 +95,7 @@ leak, used to produce the screenshots on this page. It is not included in the re
    It needs to reach DocumentDB on 27017, and HTTPS egress to Grafana Cloud, the RDS CA truststore,
    and the Secrets Manager, CloudWatch Logs, RDS and DynamoDB APIs. A NAT gateway covers all of it.
 
-6. Terraform 1.9+ with the AWS provider 5.80+, or the AWS CLI for CloudFormation.
+6. Terraform 1.9+ with the AWS provider 6.x, or the AWS CLI for CloudFormation.
 
 See [Grafana Cloud credentials](../grafana-cloud-credentials.md) for how to create and store the
 Grafana Cloud token.

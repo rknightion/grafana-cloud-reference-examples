@@ -134,7 +134,7 @@ deliberate connection leak, and the screenshots in this README.
    Logs, RDS and DynamoDB APIs. A NAT gateway covers all of it. With interface endpoints instead,
    you still need NAT or a proxy for Grafana Cloud and the truststore.
 
-6. Terraform 1.9+ with the AWS provider 5.80+, or the AWS CLI for CloudFormation.
+6. Terraform 1.9+ with the AWS provider 6.x, or the AWS CLI for CloudFormation.
 
 ## What this creates in your AWS account
 
