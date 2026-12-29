@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.1...generic-s3-v0.4.2) (2026-12-29)
+
+
+### Dependencies
+
+* vendor common-python 0.3.3 ([#389](https://github.com/rknightion/grafana-cloud-reference-examples/issues/389)) ([f0b9a5d](https://github.com/rknightion/grafana-cloud-reference-examples/commit/f0b9a5db31bf7bcc64f241770948cb0eebddc80a))
+
 ## [0.4.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.0...generic-s3-v0.4.1) (2026-12-27)
 
 
