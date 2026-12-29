@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.5.3...docdb-connection-attribution-v0.5.4) (2026-12-29)
+
+
+### Bug fixes
+
+* track shared Terraform changes in the examples that vendor them ([#402](https://github.com/rknightion/grafana-cloud-reference-examples/issues/402)) ([912ab7f](https://github.com/rknightion/grafana-cloud-reference-examples/commit/912ab7ff1067586a94370abb2e099cbe286a6e99))
+
 ## [0.5.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.5.2...docdb-connection-attribution-v0.5.3) (2026-12-29)
 
 
