@@ -316,6 +316,25 @@ class TestLambdaHandler:
         ) == {"batchItemFailures": []}
         assert pushed(opener)["streams"][0]["values"][0][1] == "example line"
 
+    @pytest.mark.parametrize(
+        ("fmt", "timestamp"),
+        [
+            ("%Y-%m-%d %H:%M:%S%z", "1970-01-02 03:04:05+0200"),
+            ("RfC3339", "1970-01-02T01:04:05Z"),
+        ],
+        ids=["strptime", "mixed-case-keyword"],
+    )
+    def test_delivery_uses_configured_event_timestamp(
+        self, load_handler: LoadHandler, monkeypatch: pytest.MonkeyPatch, fmt: str, timestamp: str
+    ) -> None:
+        handler = load_handler(TIMESTAMP_FIELD="ts", TIMESTAMP_FORMAT=fmt)
+        monkeypatch.setattr(handler.time, "time_ns", lambda: 42)
+        opener = wire(handler, json.dumps({"ts": timestamp}).encode() + b"\n")
+
+        handler.lambda_handler({"Records": [object_created("good.jsonl")]}, InvocationContext())
+
+        assert pushed(opener)["streams"][0]["values"][0][0] == "90245000000000"
+
     def test_delivery_reports_only_the_failed_queue_message(
         self, load_handler: LoadHandler
     ) -> None:
