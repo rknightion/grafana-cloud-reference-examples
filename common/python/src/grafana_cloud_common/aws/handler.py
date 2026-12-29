@@ -117,9 +117,20 @@ def _object_from_s3_record(record: dict[str, Any]) -> S3ObjectRef | None:
     )
 
 
-def _objects_from_eventbridge(detail: dict[str, Any]) -> list[S3ObjectRef]:
-    bucket = detail.get("bucket", {}).get("name")
-    obj = detail.get("object", {})
+def _objects_from_eventbridge(event: dict[str, Any]) -> list[S3ObjectRef]:
+    detail_type = event.get("detail-type")
+    if detail_type != "Object Created":
+        if isinstance(detail_type, str) and detail_type.startswith("Object "):
+            _LOG.debug("ignoring eventbridge event", detail_type=detail_type)
+        return []
+    detail = event.get("detail")
+    if not isinstance(detail, dict):
+        return []
+    bucket_info = detail.get("bucket")
+    obj = detail.get("object")
+    if not isinstance(bucket_info, dict) or not isinstance(obj, dict):
+        return []
+    bucket = bucket_info.get("name")
     key = obj.get("key")
     if not bucket or not key:
         return []
@@ -149,11 +160,7 @@ def parse_event(event: dict[str, Any]) -> list[SourceMessage]:
     # _IGNORED_EVENT_PREFIXES.
     detail_type = event.get("detail-type")
     if isinstance(detail_type, str) and detail_type.startswith("Object "):
-        if detail_type != "Object Created":
-            _LOG.debug("ignoring eventbridge event", detail_type=detail_type)
-            return []
-        detail = event.get("detail")
-        objects = _objects_from_eventbridge(detail) if isinstance(detail, dict) else []
+        objects = _objects_from_eventbridge(event)
         return [SourceMessage(objects=objects)] if objects else []
 
     records = event.get("Records")
@@ -212,7 +219,7 @@ def parse_event(event: dict[str, Any]) -> list[SourceMessage]:
                     if isinstance(raw, dict) and (ref := _object_from_s3_record(raw)) is not None
                 ]
                 if isinstance(inner_records, list)
-                else []
+                else _objects_from_eventbridge(inner)
             )
             # A message that resolves to no objects - a removal notification, or
             # a shape carrying no s3 block - is a success with nothing to do, so
