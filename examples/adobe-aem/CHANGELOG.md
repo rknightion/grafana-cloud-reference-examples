@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.5.0...adobe-aem-v0.5.1) (2026-12-29)
+
+
+### Dependencies
+
+* vendor common-python 0.3.3 ([#389](https://github.com/rknightion/grafana-cloud-reference-examples/issues/389)) ([f0b9a5d](https://github.com/rknightion/grafana-cloud-reference-examples/commit/f0b9a5db31bf7bcc64f241770948cb0eebddc80a))
+
 ## [0.5.0](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.4.3...adobe-aem-v0.5.0) (2026-12-27)
 
 
