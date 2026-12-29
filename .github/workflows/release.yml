@@ -255,11 +255,11 @@ jobs:
         uses: rknightion/.github/.github/actions/setup-just@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
 
       - name: Install uv
+        # The uv recipes read .python-version from the checked-out release tag.
         if: steps.scope.outputs.example != ''
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          python-version-file: .python-version
 
       - name: Build the bundle
         if: steps.scope.outputs.example != ''
@@ -375,11 +375,11 @@ jobs:
         uses: rknightion/.github/.github/actions/setup-just@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
 
       - name: Install uv
+        # The uv recipe reads .python-version from the main checkout.
         if: steps.select.outputs.common_tags != '[]'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          python-version-file: .python-version
 
       - name: Open or update consumer bump pull request
         if: steps.select.outputs.common_tags != '[]'

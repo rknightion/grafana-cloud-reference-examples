@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -42,6 +43,23 @@ def test_release_workflow_fans_out_common_library_releases() -> None:
     assert "broker-token" in rendered, (
         "release fan-out job must mint the scoped release App token so PRs trigger CI and releases"
     )
+
+
+@pytest.mark.parametrize("job", ["attach-bundles", "fanout-common-releases"])
+def test_release_uv_uses_project_python(job: str) -> None:
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/release.yml"
+    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"][job]["steps"]
+    setup = next(
+        (step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@")), None
+    )
+    assert setup is not None, f"{job}: setup-uv step is missing"
+
+    inputs = setup.get("with", {})
+    assert "python-version-file" not in inputs, (
+        f"{job}: setup-uv does not accept python-version-file"
+    )
+    # The supported python-version input exports UV_PYTHON, overriding .python-version.
+    assert not inputs.get("python-version"), f"{job}: let uv read the checked-out .python-version"
 
 
 def test_release_tag_repair_skips_pr_maintenance() -> None:
