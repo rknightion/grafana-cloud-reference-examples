@@ -1,8 +1,9 @@
 """Validate every example against the repo's structural contract.
 
-Run through `just lint`, never directly - that is the only supported entry point.
+Run through `just lint` to validate, or `just terraform-digests` to refresh
+shared Terraform digests.
 
-Four jobs:
+Five jobs:
 
 1. Each `examples/*/example.yaml` validates against `common/schemas/example.schema.json`,
    and a non-planned example has the full required file set.
@@ -15,6 +16,8 @@ Four jobs:
    what stops the copies diverging on the things that matter.
 4. Every release-please package also bumps its own entry in the workspace lock
    file, so a release does not leave uv.lock or package-lock.json stale.
+5. Each example records a digest of the shared Terraform modules it ships, so
+   changes to those modules also touch the consumer paths release-please reads.
 
 Exit 0 when everything passes, 1 otherwise, with every failure printed rather
 than stopping at the first.
@@ -42,6 +45,7 @@ EXAMPLES_DIR = REPO_ROOT / "examples"
 SCHEMA_PATH = REPO_ROOT / "common" / "schemas" / "example.schema.json"
 CONFORMANCE_PATH = REPO_ROOT / "common" / "cloudformation" / "conformance.yaml"
 RELEASE_CONFIG_PATH = REPO_ROOT / "release-please-config.json"
+TERRAFORM_DIGEST_NAME = "terraform-modules.sha256"
 
 # Files a non-planned example must have. A planned example is exempt from this
 # and nothing else.
@@ -1084,6 +1088,39 @@ def check_common_release_coupling(config: dict[str, Any], repo_root: Path, repor
             )
 
 
+def check_terraform_digest(
+    example_dir: Path, manifest: dict[str, Any], report: Report, *, update: bool
+) -> None:
+    if manifest.get("status") == "planned":
+        return
+    marker = example_dir / TERRAFORM_DIGEST_NAME
+    where = f"examples/{example_dir.name}/{marker.name}"
+    terraform_dir = example_dir / ((manifest.get("iac") or {}).get("terraform") or "terraform")
+    try:
+        digest = package_example.shared_terraform_digest(
+            terraform_dir, REPO_ROOT / "common" / "terraform" / "modules"
+        )
+    except package_example.PackagingError as exc:
+        report.fail(where, str(exc))
+        return
+
+    expected = f"{digest}\n".encode("ascii") if digest else None
+    recorded = marker.read_bytes() if marker.is_file() else None
+    if recorded == expected:
+        return
+    if not update:
+        report.fail(
+            where,
+            "shared Terraform module digest is missing or stale; run `just terraform-digests`",
+        )
+    elif expected is None:
+        marker.unlink()
+        print(f"Removed {where}")
+    else:
+        marker.write_bytes(expected)
+        print(f"Updated {where}")
+
+
 def discover_examples() -> list[Path]:
     if not EXAMPLES_DIR.is_dir():
         return []
@@ -1124,46 +1161,64 @@ def print_listing() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--list", action="store_true", help="print the example table and exit")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true", help="print the example table and exit")
+    mode.add_argument(
         "--cloudformation-only",
         action="store_true",
         help="check only the CloudFormation conformance rules",
+    )
+    mode.add_argument(
+        "--update-terraform-digests",
+        action="store_true",
+        help="refresh the shared Terraform module digests in example directories",
     )
     args = parser.parse_args(argv)
 
     if args.list:
         return print_listing()
 
-    conformance = load_yaml(CONFORMANCE_PATH)
     report = Report()
-
-    templates = sorted(
-        [
-            *(REPO_ROOT / "common" / "cloudformation" / "templates").glob("*.yaml"),
-            *EXAMPLES_DIR.glob("*/cloudformation/*.yaml"),
-        ]
-    )
-    for template_path in templates:
-        check_template(template_path, conformance, report, _template_destinations(template_path))
+    templates: list[Path] = []
+    conformance: dict[str, Any] = {}
+    if not args.update_terraform_digests:
+        conformance = load_yaml(CONFORMANCE_PATH)
+        templates = sorted(
+            [
+                *(REPO_ROOT / "common" / "cloudformation" / "templates").glob("*.yaml"),
+                *EXAMPLES_DIR.glob("*/cloudformation/*.yaml"),
+            ]
+        )
+        for template_path in templates:
+            check_template(
+                template_path, conformance, report, _template_destinations(template_path)
+            )
 
     if not args.cloudformation_only:
-        release_config = json.loads(RELEASE_CONFIG_PATH.read_text(encoding="utf-8"))
-        check_root_readme(report)
-        check_release_lockfiles(release_config, REPO_ROOT, report)
-        check_common_release_coupling(release_config, REPO_ROOT, report)
+        if not args.update_terraform_digests:
+            release_config = json.loads(RELEASE_CONFIG_PATH.read_text(encoding="utf-8"))
+            check_root_readme(report)
+            check_release_lockfiles(release_config, REPO_ROOT, report)
+            check_common_release_coupling(release_config, REPO_ROOT, report)
         validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
         for example_dir in discover_examples():
             manifest = check_manifest(example_dir, validator, report)
             if manifest is None:
                 continue
-            check_file_set(example_dir, manifest, report)
-            check_readme(example_dir, manifest, report)
-            check_runtime_agreement(example_dir, manifest, conformance, report)
+            check_terraform_digest(
+                example_dir, manifest, report, update=args.update_terraform_digests
+            )
+            if not args.update_terraform_digests:
+                check_file_set(example_dir, manifest, report)
+                check_readme(example_dir, manifest, report)
+                check_runtime_agreement(example_dir, manifest, conformance, report)
 
     if report.ok:
-        scope = "cloudformation templates" if args.cloudformation_only else "examples"
-        print(f"conformance: {len(templates)} templates, {len(discover_examples())} {scope}: ok")
+        if not args.update_terraform_digests:
+            scope = "cloudformation templates" if args.cloudformation_only else "examples"
+            print(
+                f"conformance: {len(templates)} templates, {len(discover_examples())} {scope}: ok"
+            )
         return 0
 
     print(f"conformance: {len(report.failures)} failure(s)\n", file=sys.stderr)
