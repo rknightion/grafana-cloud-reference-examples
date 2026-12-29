@@ -376,17 +376,6 @@ def _normalized_relative_link_path(target: str) -> str | None:
     return posixpath.normpath(path)
 
 
-def _escapes_example_directory(target: str) -> bool:
-    """True when a markdown link target resolves outside the example directory.
-
-    Absolute URLs and in-page anchors are fine. Everything else is resolved
-    relative to the README's own directory, which is where it sits in the
-    released bundle.
-    """
-    norm = _normalized_relative_link_path(target)
-    return norm is not None and (norm == ".." or norm.startswith("../"))
-
-
 _TF_OUTPUT = re.compile(r'^output\s+"([a-z0-9_]+)"', re.MULTILINE)
 _README_OUTPUT_REF = re.compile(r"output\s+-raw\s+([a-z0-9_]+)")
 

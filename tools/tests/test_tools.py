@@ -541,8 +541,7 @@ class TestReadmeContract:
         ("target", "escapes"),
         [
             ("../../docs/x.md", True),
-            # Normalised, not pattern-matched: neither of the next two starts
-            # with `../`, and both escape.
+            # Still escapes after normalisation, even without a leading `../`.
             ("./../../docs/x.md", True),
             ("../generic-s3", True),
             ("../x.md#frag", True),
@@ -556,8 +555,16 @@ class TestReadmeContract:
             ("", False),
         ],
     )
-    def test_link_target_normalisation(self, target: str, escapes: bool) -> None:
-        assert conformance._escapes_example_directory(target) is escapes
+    def test_link_target_normalisation(self, tmp_path: Path, target: str, escapes: bool) -> None:
+        example, manifest = self._packaged_example(
+            tmp_path, f"# Title\n\n{self.HEADINGS}\n\n[x]({target})\n"
+        )
+        (example / "dashboards" / "x.json").write_text("{}", encoding="utf-8")
+        report = conformance.Report()
+        conformance.check_readme(example, manifest, report)
+        assert report.ok is not escapes, report.failures
+        if escapes:
+            assert "climbs out of the example directory" in report.failures[0]
 
     @pytest.mark.parametrize("link", ["](./terraform/main.tf)", "](https://example.com/x)"])
     def test_links_that_survive_the_zip_pass(self, tmp_path: Path, link: str) -> None:
