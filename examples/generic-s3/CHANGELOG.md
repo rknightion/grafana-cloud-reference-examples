@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.2...generic-s3-v0.4.3) (2026-12-29)
+
+
+### Bug fixes
+
+* preserve case in custom S3 timestamp formats ([#390](https://github.com/rknightion/grafana-cloud-reference-examples/issues/390)) ([c3866cb](https://github.com/rknightion/grafana-cloud-reference-examples/commit/c3866cb54a2c1612c2cf762e8e3ad17d666c0a5d))
+* require the supported AWS provider in Terraform bundles ([#395](https://github.com/rknightion/grafana-cloud-reference-examples/issues/395)) ([7b16b51](https://github.com/rknightion/grafana-cloud-reference-examples/commit/7b16b5105cefecdd3064fec9f8213a467b552861))
+
 ## [0.4.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.1...generic-s3-v0.4.2) (2026-12-29)
 
 
