@@ -121,7 +121,11 @@ def _parse_timestamp(raw: object) -> int | None:
             case "epoch_ms":
                 return int(float(text) * 1_000_000)
             case "epoch_us":
-                return int(float(text) * 1_000)
+                try:
+                    return int(text) * 1_000
+                except ValueError:
+                    # Keep accepting fractional and scientific notation.
+                    return int(float(text) * 1_000)
             case "epoch_ns":
                 # Not via float(): a nanosecond epoch is 19 digits and float64
                 # carries about 16, so going through a float silently rounds the
