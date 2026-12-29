@@ -131,6 +131,11 @@ verify-bundles *bundles:
 fanout-common *args:
     uv run --locked python tools/fanout_common_release.py "$@"
 
+# Refresh the release markers for examples that vendor changed shared Terraform modules.
+[group('gen')]
+terraform-digests:
+    uv run --locked python tools/check_conformance.py --update-terraform-digests
+
 # Scaffold a new example from the template. Usage: just new-example my-thing python
 [group('gen')]
 new-example name runtime="python":

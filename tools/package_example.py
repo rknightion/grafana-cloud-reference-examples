@@ -68,6 +68,7 @@ EXCLUDE_DIR_NAMES = {
     "node_modules",
 }
 EXCLUDE_FILE_SUFFIXES = {".pyc", ".pyo", ".tfstate", ".tfstate.backup"}
+_TF_LOCKFILE = ".terraform.lock.hcl"
 
 # Matches a relative module source pointing into common/terraform/modules.
 _MODULE_SOURCE = re.compile(
@@ -247,6 +248,34 @@ def _collect_copied_tree_paths(
     return paths
 
 
+def _shared_terraform_modules(terraform_dir: Path) -> set[str]:
+    return {
+        match.group("module")
+        for tf_file in terraform_dir.glob("*.tf")
+        for match in _MODULE_SOURCE.finditer(tf_file.read_text(encoding="utf-8"))
+    }
+
+
+def shared_terraform_digest(terraform_dir: Path, common_tf_modules: Path) -> str | None:
+    """Fingerprint the module names, relative file paths and bytes vendored in the bundle."""
+    modules: dict[str, list[tuple[str, str]]] = {}
+    for module in sorted(_shared_terraform_modules(terraform_dir)):
+        module_source = common_tf_modules / module
+        if not module_source.is_dir():
+            raise PackagingError(f"no such shared module {module!r}")
+        paths = _collect_copied_tree_paths(
+            module_source, module, excluded_root_files=frozenset({_TF_LOCKFILE})
+        )
+        modules[module] = [
+            (path, sha256_of(common_tf_modules / path))
+            for path in sorted(paths)
+            if (common_tf_modules / path).is_file()
+        ]
+    if not modules:
+        return None
+    return hashlib.sha256(json.dumps(modules).encode("utf-8")).hexdigest()
+
+
 def packaged_bundle_paths(
     example_dir: Path,
     manifest: dict[str, Any],
@@ -269,21 +298,19 @@ def packaged_bundle_paths(
         paths |= _collect_copied_tree_paths(
             tf_dir,
             "terraform",
-            excluded_root_files=frozenset({".terraform.lock.hcl", "terraform.tfvars"}),
+            excluded_root_files=frozenset({_TF_LOCKFILE, "terraform.tfvars"}),
         )
         if deliverable == "lambda-zip":
             paths.add("terraform/lambda.zip")
-        for tf_file in sorted(tf_dir.glob("*.tf")):
-            for match in _MODULE_SOURCE.finditer(tf_file.read_text(encoding="utf-8")):
-                module = match.group("module")
-                module_source = common_tf_modules / module
-                if module_source.is_dir():
-                    paths.add("terraform/modules")
-                    paths |= _collect_copied_tree_paths(
-                        module_source,
-                        f"terraform/modules/{module}",
-                        excluded_root_files=frozenset({".terraform.lock.hcl"}),
-                    )
+        for module in _shared_terraform_modules(tf_dir):
+            module_source = common_tf_modules / module
+            if module_source.is_dir():
+                paths.add("terraform/modules")
+                paths |= _collect_copied_tree_paths(
+                    module_source,
+                    f"terraform/modules/{module}",
+                    excluded_root_files=frozenset({_TF_LOCKFILE}),
+                )
 
     cfn_rel = iac.get("cloudformation")
     if cfn_rel:
@@ -474,7 +501,7 @@ def build_terraform(example: Example, bundle: Path, lambda_zip: Path) -> list[st
 
     target_dir = bundle / "terraform"
     copy_tree(source_dir, target_dir)
-    for stale in (".terraform.lock.hcl", "terraform.tfvars"):
+    for stale in (_TF_LOCKFILE, "terraform.tfvars"):
         (target_dir / stale).unlink(missing_ok=True)
 
     vendored: list[str] = []
@@ -510,7 +537,7 @@ def build_terraform(example: Example, bundle: Path, lambda_zip: Path) -> list[st
         if not module_source.is_dir():
             raise PackagingError(f"{example.name}: no such shared module {module!r}")
         copy_tree(module_source, target_dir / "modules" / module)
-        (target_dir / "modules" / module / ".terraform.lock.hcl").unlink(missing_ok=True)
+        (target_dir / "modules" / module / _TF_LOCKFILE).unlink(missing_ok=True)
 
     # A copy beside the root module, so `terraform apply` works straight out of
     # the bundle with no variable to set.
