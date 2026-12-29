@@ -15,7 +15,7 @@ import json
 import os
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from grafana_cloud_common import (
@@ -54,6 +54,7 @@ RECORD_FORMAT_OVERRIDE = os.environ.get("RECORD_FORMAT", "auto").strip().lower()
 # event time. Left unset, every line is stamped with ingestion time.
 TIMESTAMP_FIELD = (os.environ.get("TIMESTAMP_FIELD") or "").strip() or None
 TIMESTAMP_FORMAT = (os.environ.get("TIMESTAMP_FORMAT") or "rfc3339").strip()
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Enforced here rather than at the event source, because an EventBridge rule
 # cannot AND a suffix matcher onto a prefix matcher - multiple matchers on one
@@ -129,14 +130,13 @@ def _parse_timestamp(raw: object) -> int | None:
             case "rfc3339":
                 # Keep the accepted input set, including rejection of Z as a date/time separator.
                 parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))  # noqa: FURB162
-                if parsed.tzinfo is None:
-                    raise ValueError("timestamp has no timezone; Loki needs an absolute instant")
-                return int(parsed.timestamp() * 1_000_000_000)
             case _:
                 parsed = datetime.strptime(text, TIMESTAMP_FORMAT)  # noqa: DTZ007
-                if parsed.tzinfo is None:
-                    raise ValueError("timestamp has no timezone; Loki needs an absolute instant")
-                return int(parsed.timestamp() * 1_000_000_000)
+        if parsed.tzinfo is None:
+            raise ValueError("timestamp has no timezone; Loki needs an absolute instant")
+        # Subtracting the aware epoch accounts for the offset without converting to float seconds.
+        delta = parsed - _UNIX_EPOCH
+        return (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
     except (TypeError, ValueError, OverflowError) as exc:
         # OverflowError, not ValueError, is what int(float("inf")) raises - and
         # "Infinity" is valid JSON to Python's decoder.
