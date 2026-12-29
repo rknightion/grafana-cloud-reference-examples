@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.5.2...docdb-connection-attribution-v0.5.3) (2026-12-29)
+
+
+### Bug fixes
+
+* require the supported AWS provider in Terraform bundles ([#395](https://github.com/rknightion/grafana-cloud-reference-examples/issues/395)) ([7b16b51](https://github.com/rknightion/grafana-cloud-reference-examples/commit/7b16b5105cefecdd3064fec9f8213a467b552861))
+
 ## [0.5.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/docdb-connection-attribution-v0.5.1...docdb-connection-attribution-v0.5.2) (2026-12-29)
 
 
