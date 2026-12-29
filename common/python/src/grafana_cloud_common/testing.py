@@ -16,7 +16,6 @@ from __future__ import annotations
 import gzip
 import io
 import urllib.error
-from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from email.message import Message
 from typing import Any, Self
@@ -129,7 +128,3 @@ class _ClosableStream(io.BytesIO):
     def close(self) -> None:
         type(self).closed_by_reader = True
         super().close()
-
-
-def lines_of(pairs: Iterator[tuple[int, str]]) -> Sequence[str]:
-    return [line for _, line in pairs]

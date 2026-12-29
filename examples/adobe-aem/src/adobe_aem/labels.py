@@ -39,17 +39,6 @@ LABEL_ENV_ID = "aem_env_id"
 LABEL_ENV_TYPE = "aem_env_type"
 LABEL_LEVEL = "level"
 
-ALL_LABELS = (
-    LABEL_SERVICE,
-    LABEL_LOG_TYPE,
-    LABEL_TIER,
-    LABEL_PROGRAM,
-    LABEL_ENV_ID,
-    LABEL_ENV_TYPE,
-    LABEL_LEVEL,
-)
-
-
 # Maps an HTTP status class onto a log level, for the four log types where AEM
 # assigns no severity of its own: aemaccess, aemhttpdaccess, aemrequest, aemcdn.
 #
