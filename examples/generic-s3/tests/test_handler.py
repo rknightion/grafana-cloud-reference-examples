@@ -323,12 +323,18 @@ class TestLambdaHandler:
             ("RfC3339", "1970-01-02T01:04:05Z", "90245000000000"),
             ("rfc3339", "2026-09-11T00:00:00.000001Z", "1789084800000001000"),
             ("%Y-%m-%d %H:%M:%S.%f%z", "2026-09-10 18:30:00.000001-0530", "1789084800000001000"),
+            ("epoch_us", 1_789_084_800_000_001, "1789084800000001000"),
+            ("epoch_us", "1789084800000001", "1789084800000001000"),
+            ("epoch_us", "1.25e0", "1250"),
         ],
         ids=[
             "strptime",
             "mixed-case-keyword",
             "rfc3339-microsecond",
             "strptime-offset-microsecond",
+            "epoch-us-integer",
+            "epoch-us-integer-text",
+            "epoch-us-fractional",
         ],
     )
     def test_delivery_uses_configured_event_timestamp(
@@ -336,7 +342,7 @@ class TestLambdaHandler:
         load_handler: LoadHandler,
         monkeypatch: pytest.MonkeyPatch,
         fmt: str,
-        timestamp: str,
+        timestamp: str | int,
         expected_ns: str,
     ) -> None:
         handler = load_handler(TIMESTAMP_FIELD="ts", TIMESTAMP_FORMAT=fmt)
