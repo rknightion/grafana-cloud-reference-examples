@@ -96,7 +96,16 @@ function objectFromS3Record(record: Record<string, unknown>): S3ObjectRef | unde
   };
 }
 
-function objectsFromEventBridge(detail: Record<string, unknown>): S3ObjectRef[] {
+function objectsFromEventBridge(event: Record<string, unknown>): S3ObjectRef[] {
+  const detailType = event['detail-type'];
+  if (detailType !== 'Object Created') {
+    if (typeof detailType === 'string' && detailType.startsWith('Object ')) {
+      LOG.debug('ignoring eventbridge event');
+    }
+    return [];
+  }
+  const detail = event['detail'] as Record<string, unknown> | undefined;
+  if (typeof detail !== 'object' || detail === null) return [];
   const bucket = (detail['bucket'] as { name?: string } | undefined)?.name;
   const object = detail['object'] as
     { key?: string; size?: number; 'version-id'?: string } | undefined;
@@ -128,15 +137,7 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
   // IGNORED_EVENT_PREFIXES.
   const detailType = event['detail-type'];
   if (typeof detailType === 'string' && detailType.startsWith('Object ')) {
-    if (detailType !== 'Object Created') {
-      LOG.debug('ignoring eventbridge event');
-      return [];
-    }
-    const detail = event['detail'];
-    const objects =
-      typeof detail === 'object' && detail !== null
-        ? objectsFromEventBridge(detail as Record<string, unknown>)
-        : [];
+    const objects = objectsFromEventBridge(event);
     return objects.length > 0 ? [{ objects }] : [];
   }
 
@@ -204,7 +205,7 @@ export function parseEvent(event: Record<string, unknown>): SourceMessage[] {
             )
             .map(objectFromS3Record)
             .filter((item): item is S3ObjectRef => item !== undefined)
-        : [];
+        : objectsFromEventBridge(payload);
       // A message that resolves to no objects - a removal notification, or a
       // shape carrying no s3 block - is a success with nothing to do, so it is
       // acknowledged rather than failed.
