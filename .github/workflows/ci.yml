@@ -118,7 +118,7 @@ jobs:
   # possible moment.
   package:
     name: package examples
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04-arm # Import the shipped aarch64 Lambda wheels.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -146,6 +146,15 @@ jobs:
           just package-all
           find dist -name '*.zip' -print0 | sort -z | xargs -0 sha256sum > /tmp/second.sha256
           diff /tmp/first.sha256 /tmp/second.sha256
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: v1.17.3
+          terraform_wrapper: false
+
+      - name: Validate the packaged bundles
+        run: just verify-bundles
 
       - name: Upload the bundles for inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

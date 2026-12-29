@@ -58,6 +58,7 @@ jobs:
       # "action_required".
       - name: Mint a scoped release token
         id: bao
+        if: inputs.tag == ''
         uses: rknightion/.github/.github/actions/broker-token@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
         with:
           permission-set: release-please-grafana-cloud-reference-examples
@@ -65,6 +66,7 @@ jobs:
           tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
 
       - id: release
+        if: inputs.tag == ''
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ steps.bao.outputs.token }}
@@ -74,9 +76,12 @@ jobs:
       # The tags to build bundles for. Each bundle is built from its own tag,
       # never from the commit that triggered this run: when release merges land
       # back to back, one run can cut several releases, and main at the
-      # triggering commit does not hold every released version.
+      # triggering commit does not hold every released version. The action
+      # emits release outputs before updating PRs; keep those outputs even if
+      # PR maintenance fails, without masking the failed step.
       - name: Plan bundle builds
         id: plan
+        if: ${{ !cancelled() }}
         env:
           OUTPUTS: ${{ toJSON(steps.release.outputs) }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -91,7 +96,7 @@ jobs:
             gh release view "${INPUT_TAG}" --repo "${REPO}" >/dev/null
             tags="$(jq -cn --arg t "${INPUT_TAG}" '[$t]')"
           else
-            tags="$(jq -c '[to_entries[] | select(.key | endswith("--tag_name")) | .value]' <<<"${OUTPUTS}")"
+            tags="$(jq -c '(. // {}) | [to_entries[] | select(.key | endswith("--tag_name")) | .value]' <<<"${OUTPUTS:-null}")"
           fi
           echo "bundle builds: ${tags}"
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
@@ -107,6 +112,7 @@ jobs:
   # own token because a token cannot cross jobs as an output.
   arm-automerge:
     needs: release-please
+    if: inputs.tag == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -208,8 +214,8 @@ jobs:
   # One job per release tag, so an example's bundle lands on its own release.
   attach-bundles:
     needs: release-please
-    if: needs.release-please.outputs.tags != '[]'
-    runs-on: ubuntu-26.04
+    if: ${{ !cancelled() && needs.release-please.outputs.tags != '' && needs.release-please.outputs.tags != '[]' }}
+    runs-on: ubuntu-24.04-arm # Import the shipped aarch64 Lambda wheels.
     timeout-minutes: 15
     permissions:
       contents: write # upload release assets
@@ -281,6 +287,33 @@ jobs:
           fi
           printf 'bundle=%s\nlambda=%s\n' "${bundle}" "${lambda}" >> "$GITHUB_OUTPUT"
 
+      # Older tags may not contain the verifier. Run the workflow's version
+      # from the tag's working directory so uv and the example use tagged inputs.
+      - name: Check out the bundle verifier
+        if: steps.scope.outputs.example != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: bundle-tools
+          persist-credentials: false
+          sparse-checkout: |
+            /justfile
+            /tools/verify_bundle.py
+          sparse-checkout-cone-mode: false
+
+      - name: Install Terraform
+        if: steps.scope.outputs.example != ''
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: v1.17.3
+          terraform_wrapper: false
+
+      - name: Validate the packaged bundle
+        if: steps.scope.outputs.example != ''
+        env:
+          BUNDLE: ${{ steps.archives.outputs.bundle }}
+        run: just --justfile bundle-tools/justfile --working-directory "$PWD" verify-bundles "${BUNDLE}"
+
       - name: Attest both release archives
         if: steps.scope.outputs.example != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -306,7 +339,7 @@ jobs:
   # vendor it so release-please cuts new bundles for them.
   fanout-common-releases:
     needs: release-please
-    if: needs.release-please.outputs.tags != '[]'
+    if: ${{ !cancelled() && needs.release-please.outputs.tags != '' && needs.release-please.outputs.tags != '[]' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

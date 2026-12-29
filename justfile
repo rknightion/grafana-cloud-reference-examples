@@ -119,6 +119,12 @@ package name:
 package-all:
     uv run --locked python tools/package_example.py --all --out-dir {{ DIST_DIR }}
 
+# Validate release bundles (all of dist/ by default) on the Lambda target architecture.
+[group('check')]
+[positional-arguments]
+verify-bundles *bundles:
+    uv run --locked python "{{ justfile_directory() }}/tools/verify_bundle.py" "$@"
+
 # Fan out released common/ library versions to consuming examples.
 [group('release')]
 [positional-arguments]
