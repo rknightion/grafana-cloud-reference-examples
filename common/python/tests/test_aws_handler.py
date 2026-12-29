@@ -103,6 +103,31 @@ class TestParseEvent:
         # EventBridge does not URL-encode, so the key must pass through untouched.
         assert messages[0].objects[0].key == "logs/my file.log"
 
+    def test_sqs_eventbridge_and_s3_keep_their_keys_and_retry_ids(self) -> None:
+        created = {
+            "detail-type": "Object Created",
+            "detail": {"bucket": {"name": "acme-logs"}, "object": {"key": "logs/a+b %23.log"}},
+        }
+        records = [
+            sqs_record("m-1", {"Records": [s3_record("logs/a+b+%23.log")]}),
+            sqs_record("m-2", created),
+            sqs_record("m-3", {**created, "detail-type": "Object Deleted"}),
+        ]
+        messages = parse_event({"Records": records})
+        assert [(m.message_id, m.objects[0].key) for m in messages] == [
+            ("m-1", "logs/a b #.log"),
+            ("m-2", "logs/a+b %23.log"),
+        ]
+
+        def handle(ref: S3ObjectRef) -> int:
+            if ref.key == "logs/a+b %23.log":
+                raise PermanentError("failed to read object")
+            return 1
+
+        assert process_messages(messages, handle).to_response() == {
+            "batchItemFailures": [{"itemIdentifier": "m-2"}]
+        }
+
     def test_a_removal_notification_yields_no_work(self) -> None:
         """The object is already gone, so acting on it can only produce a
         NoSuchKey and a misleading log line."""

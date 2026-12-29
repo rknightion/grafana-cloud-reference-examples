@@ -116,6 +116,27 @@ describe('parseEvent', () => {
     expect(messages[0]?.objects[0]?.key).toBe('logs/my file.log');
   });
 
+  it('keeps keys and retry ids for EventBridge and S3 notifications in SQS', async () => {
+    const created = eventBridgeCreated('logs/a+b %23.log');
+    const messages = parseEvent({
+      Records: [
+        sqsRecord('m-1', { Records: [s3Record('logs/a+b+%23.log')] }),
+        sqsRecord('m-2', created),
+        sqsRecord('m-3', { ...created, 'detail-type': 'Object Deleted' }),
+      ],
+    });
+    expect(messages.map((m) => [m.messageId, m.objects[0]?.key])).toEqual([
+      ['m-1', 'logs/a b #.log'],
+      ['m-2', 'logs/a+b %23.log'],
+    ]);
+    const outcome = await processMessages(messages, (ref) =>
+      ref.key === 'logs/a+b %23.log'
+        ? Promise.reject(new PermanentError('failed to read object'))
+        : Promise.resolve(1),
+    );
+    expect(toResponse(outcome)).toEqual({ batchItemFailures: [{ itemIdentifier: 'm-2' }] });
+  });
+
   it('yields no work for a removal notification', () => {
     // The object is already gone, so acting on it can only produce a NoSuchKey
     // and a misleading log line.
