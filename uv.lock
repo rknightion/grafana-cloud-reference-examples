@@ -254,7 +254,7 @@ wheels = [
 
 [[package]]
 name = "grafana-cloud-common"
-version = "0.3.2"
+version = "0.3.3"
 source = { editable = "common/python" }
 
 [package.optional-dependencies]
