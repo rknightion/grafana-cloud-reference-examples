@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.2...common-nodejs-v0.2.3) (2026-12-29)
+
+
+### Bug fixes
+
+* handle EventBridge object notifications delivered through SQS ([#385](https://github.com/rknightion/grafana-cloud-reference-examples/issues/385)) ([bde0499](https://github.com/rknightion/grafana-cloud-reference-examples/commit/bde049906afd23b43b7fdc3df821d28ed242036f))
+
 ## [0.2.2](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.1...common-nodejs-v0.2.2) (2026-12-27)
 
 
