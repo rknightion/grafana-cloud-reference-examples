@@ -76,3 +76,24 @@ def test_release_partial_failure_processes_only_emitted_tags() -> None:
             "${{ !cancelled() && needs.release-please.outputs.tags != '' "
             "&& needs.release-please.outputs.tags != '[]' }}"
         ), f"{name} must process emitted tags after failure, but not missing or empty output"
+
+
+def test_bundle_validation_precedes_upload_and_attestation() -> None:
+    workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+    ci_jobs = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    release_jobs = yaml.safe_load((workflows / "release.yml").read_text(encoding="utf-8"))["jobs"]
+
+    assert "package" in ci_jobs["ci-success"]["needs"]
+    for job, next_action in (
+        (ci_jobs["package"], "actions/upload-artifact"),
+        (release_jobs["attach-bundles"], "actions/attest-build-provenance"),
+    ):
+        steps = job["steps"]
+        verifier = next(
+            (i for i, step in enumerate(steps) if "verify-bundles" in step.get("run", "")), None
+        )
+        assert verifier is not None, f"bundles must be verified before {next_action}"
+        assert job["runs-on"].endswith("-arm"), "Lambda wheels must be imported on arm64"
+        assert any(
+            step.get("uses", "").startswith(f"{next_action}@") for step in steps[verifier + 1 :]
+        )
