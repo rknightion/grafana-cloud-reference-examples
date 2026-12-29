@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.4](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.3...generic-s3-v0.4.4) (2026-12-29)
+
+
+### Bug fixes
+
+* preserve fractional event timestamps in the S3 handler ([#401](https://github.com/rknightion/grafana-cloud-reference-examples/issues/401)) ([8a92a07](https://github.com/rknightion/grafana-cloud-reference-examples/commit/8a92a072867cbc19fd3360d6bfde7bf21b37d364))
+* track shared Terraform changes in the examples that vendor them ([#402](https://github.com/rknightion/grafana-cloud-reference-examples/issues/402)) ([912ab7f](https://github.com/rknightion/grafana-cloud-reference-examples/commit/912ab7ff1067586a94370abb2e099cbe286a6e99))
+
 ## [0.4.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.2...generic-s3-v0.4.3) (2026-12-29)
 
 
