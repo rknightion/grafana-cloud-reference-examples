@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.6](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.5...generic-s3-v0.4.6) (2026-12-29)
+
+
+### Bug fixes
+
+* preserve integer epoch milliseconds in Generic S3 delivery ([#412](https://github.com/rknightion/grafana-cloud-reference-examples/issues/412)) ([8e0621a](https://github.com/rknightion/grafana-cloud-reference-examples/commit/8e0621ae22155b1078cac874df73b17647ae2da2))
+
 ## [0.4.5](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.4...generic-s3-v0.4.5) (2026-12-29)
 
 
