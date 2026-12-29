@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.5](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.4...generic-s3-v0.4.5) (2026-12-29)
+
+
+### Bug fixes
+
+* keep integer epoch microseconds exact in the S3 handler ([#407](https://github.com/rknightion/grafana-cloud-reference-examples/issues/407)) ([27389c5](https://github.com/rknightion/grafana-cloud-reference-examples/commit/27389c5da949ddc7ba7d644b029e2e011aeaacd6))
+
 ## [0.4.4](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.3...generic-s3-v0.4.4) (2026-12-29)
 
 
