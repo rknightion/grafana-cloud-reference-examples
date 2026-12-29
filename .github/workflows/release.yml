@@ -59,7 +59,7 @@ jobs:
       - name: Mint a scoped release token
         id: bao
         if: inputs.tag == ''
-        uses: rknightion/.github/.github/actions/broker-token@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+        uses: rknightion/.github/.github/actions/broker-token@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -124,7 +124,7 @@ jobs:
       # the release would sit merged but untagged, with nothing reporting it.
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+        uses: rknightion/.github/.github/actions/broker-token@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -252,7 +252,7 @@ jobs:
 
       - name: Install just
         if: steps.scope.outputs.example != ''
-        uses: rknightion/.github/.github/actions/setup-just@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+        uses: rknightion/.github/.github/actions/setup-just@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
 
       - name: Install uv
         if: steps.scope.outputs.example != ''
@@ -364,7 +364,7 @@ jobs:
       - name: Mint a scoped release token
         if: steps.select.outputs.common_tags != '[]'
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+        uses: rknightion/.github/.github/actions/broker-token@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -372,7 +372,7 @@ jobs:
 
       - name: Install just
         if: steps.select.outputs.common_tags != '[]'
-        uses: rknightion/.github/.github/actions/setup-just@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+        uses: rknightion/.github/.github/actions/setup-just@1b48bd732168330d665a6344efaa370ef6e7aceb # v1.70.0
 
       - name: Install uv
         if: steps.select.outputs.common_tags != '[]'
