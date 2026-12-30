@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { S3ObjectReader } from '../src/aws/s3.js';
 import { ParseError } from '../src/errors.js';
 
-async function read(body: Buffer, maxLineBytes?: number) {
+async function read(body: Buffer, maxLineBytes?: number, key = 'a.log.gz') {
   const client = {
     send() {
       return Promise.resolve({
@@ -20,13 +20,26 @@ async function read(body: Buffer, maxLineBytes?: number) {
     ...(maxLineBytes === undefined ? {} : { maxLineBytes }),
   });
   const records = [];
-  for await (const record of reader.lines({ bucket: 'b', key: 'a.log.gz' })) {
+  for await (const record of reader.lines({ bucket: 'b', key })) {
     records.push(record);
   }
   return records;
 }
 
 describe('S3ObjectReader', () => {
+  it.each([
+    ['a.csv.gz', ','],
+    ['a.tsv.gz', '\t'],
+  ])('preserves overflow cells in %s', async (key, delimiter) => {
+    const data = 'a,b\n1,2,3\n4,5,6,7\n8,9\n'.replaceAll(',', delimiter);
+    const records = await read(gzipSync(data), undefined, key);
+    expect(records.map(({ line }) => JSON.parse(line))).toEqual([
+      { a: '1', b: '2', _extra: ['3'] },
+      { a: '4', b: '5', _extra: ['6', '7'] },
+      { a: '8', b: '9' },
+    ]);
+  });
+
   it('counts bytes after gzip for the default line limit', async () => {
     const payload = 'x'.repeat(8 * 1024 * 1024 - 1) + 'é';
     await expect(read(gzipSync(payload))).rejects.toThrow(ParseError);
