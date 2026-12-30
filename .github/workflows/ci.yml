@@ -1,5 +1,6 @@
-# The gate. `ci-success` is the single required status check, so the job list
-# here can change without touching branch protection.
+# The gate. `ci-success` is the required status check from this workflow so its
+# job list can change without touching branch protection; `pr-metadata-success`
+# (from `pr-metadata.yml`) is also required by the repository ruleset.
 name: ci
 
 on:
@@ -21,21 +22,6 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Pull requests only: the same workflow files were already linted when the pull request ran, so
-  # a re-run on the push to main repeats the work. ci-success treats the skipped job as a pass.
-  actionlint:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
   # `just check` is the whole local gate, and this job is what makes it enforced
   # rather than aspirational. Not using the shared just-check reusable: that
   # replaces a whole job and cannot install a language toolchain, and this gate
@@ -163,31 +149,22 @@ jobs:
           path: dist/*.zip
           retention-days: 7
 
-  # The lines a pull request adds carry no identifier, email address, public address or credential
-  # shape. The reusable fails on any event but pull_request, so it runs on pull requests only.
-  # Check run: `privacy-sweep / Privacy sweep`. Needs no secret, so a fork pull request can pass.
-  privacy-sweep:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
+  # Pull requests run enforcing zizmor with annotations inside pr-metadata.yml; keep this
+  # push caller on main so Code Scanning continues receiving zizmor SARIF uploads.
   zizmor:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       security-events: write
       actions: read
     uses: rknightion/.github/.github/workflows/zizmor.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-    with:
-      enforce: true
 
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [actionlint, dependency-review, gate, package, privacy-sweep, zizmor]
+    needs: [gate, package, zizmor]
     # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
     permissions:
       contents: read
@@ -200,19 +177,6 @@ jobs:
         run: |
           echo "A required job failed or was cancelled: ${RESULTS}"
           exit 1
-      # A skipped job reports success, so on a pull request the pull request checks must have
-      # actually run and passed.
-      - name: Fail if a pull request check did not run
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
-          ZIZMOR: ${{ needs.zizmor.result }}
-        run: |
-          if [[ "$DEPENDENCY_REVIEW" != "success" || "$PRIVACY_SWEEP" != "success" || "$ZIZMOR" != "success" ]]; then
-            echo "dependency-review: ${DEPENDENCY_REVIEW}, privacy-sweep: ${PRIVACY_SWEEP}, zizmor: ${ZIZMOR}; all must pass on a pull request"
-            exit 1
-          fi
       # The Backlog.md board is retired: issues are the queue. A pull request may delete files under
       # backlog/ or move them out, never add or change one there. Folded in here from its own job
       # (a 5 s job that cost a runner start); it still fails ci-success on any offending file. Reads the

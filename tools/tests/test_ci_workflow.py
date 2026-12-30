@@ -6,16 +6,20 @@ import pytest
 import yaml
 
 
-def test_dependency_review_gates_ci_success() -> None:
-    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+def test_dependency_review_gates_pr_metadata_success() -> None:
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/pr-metadata.yml"
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
 
-    required = jobs["ci-success"]["needs"]
+    required = jobs["pr-metadata-success"]["needs"]
     assert any(
         jobs[job].get("uses", "").partition("@")[0]
-        == "rknightion/.github/.github/workflows/dependency-review.yml"
+        == "rknightion/.github/.github/workflows/pr-metadata.yml"
+        and jobs[job].get("with", {}).get("check-dependency-review") is True
         for job in required
-    ), "ci-success must depend on the shared dependency review job"
+    ), (
+        "pr-metadata-success must depend on the shared pr-metadata job "
+        "with dependency review enabled"
+    )
 
 
 def test_release_workflow_fans_out_common_library_releases() -> None:
