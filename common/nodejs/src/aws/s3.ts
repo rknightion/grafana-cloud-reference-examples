@@ -249,10 +249,15 @@ export class S3ObjectReader {
         continue;
       }
       recordNumber += 1;
-      const row: Record<string, string> = {};
-      cells.forEach((cell, index) => {
-        row[csvHeader?.[index] ?? '_extra'] = cell;
-      });
+      const row: Record<string, string | string[]> = {};
+      for (const [index, cell] of cells.entries()) {
+        const name = csvHeader[index];
+        if (name === undefined) {
+          row._extra = cells.slice(index);
+          break;
+        }
+        row[name] = cell;
+      }
       yield { recordNumber, line: JSON.stringify(row) };
     }
 

@@ -774,6 +774,66 @@ class TestS3CloudFormationGuardrails:
         path = REPO_ROOT / "examples" / example / "cloudformation" / "template.yaml"
         return conformance.load_yaml(path, cfn=True)
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "common/cloudformation/templates/lambda-s3-loki.reference.yaml",
+            "examples/generic-s3/cloudformation/template.yaml",
+            "examples/adobe-aem/cloudformation/template.yaml",
+        ],
+    )
+    @pytest.mark.parametrize("populated", [False, True])
+    @pytest.mark.parametrize(
+        ("output", "prefix", "suffix"),
+        [
+            ("EventBridgePrerequisite", "", ""),
+            ("ManualSubscriptionCommand", "", ""),
+            ("ManualSubscriptionCommand", "logs/", ""),
+            ("ManualSubscriptionCommand", "logs/", ".gz"),
+        ],
+    )
+    def test_notification_output(
+        self, path: str, populated: bool, output: str, prefix: str, suffix: str
+    ) -> None:
+        template = conformance.load_yaml(REPO_ROOT / path, cfn=True)
+        command = template["Outputs"][output]["Value"]["Fn::Sub"]
+        # Run only jq, including its actual flags, never the surrounding AWS commands.
+        match = re.search(r"\| jq ([^']*)'([^']+)'", command)
+        assert match
+        flags, program = match.groups()
+        program = program.replace("${NotificationQueue.Arn}", "new-queue")
+        program = program.replace("${SourcePrefix}", prefix).replace("${SourceSuffix}", suffix)
+        expected: dict[str, Any] = {}
+        stdin = ""
+        if populated:
+            expected = {
+                "QueueConfigurations": [{"QueueArn": "old-queue"}],
+                "TopicConfigurations": [{"TopicArn": "old-topic"}],
+                "LambdaFunctionConfigurations": [{"LambdaFunctionArn": "old-function"}],
+            }
+            stdin = json.dumps({**expected, "ResponseMetadata": {}})
+        if output == "EventBridgePrerequisite":
+            expected["EventBridgeConfiguration"] = {}
+        else:
+            entry: dict[str, Any] = {"QueueArn": "new-queue", "Events": ["s3:ObjectCreated:*"]}
+            rules = []
+            if prefix:
+                rules.append({"Name": "prefix", "Value": prefix})
+            if suffix:
+                rules.append({"Name": "suffix", "Value": suffix})
+            if rules:
+                entry["Filter"] = {"Key": {"FilterRules": rules}}
+            expected.setdefault("QueueConfigurations", []).append(entry)
+        result = subprocess.run(
+            ["jq", *flags.split(), program],
+            input=stdin,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        assert json.loads(result.stdout) == expected
+
     def test_aem_default_visibility_is_six_times_function_timeout(self) -> None:
         template = self._template("adobe-aem")
         resources = template["Resources"]
