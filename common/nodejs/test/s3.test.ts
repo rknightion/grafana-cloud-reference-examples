@@ -33,7 +33,7 @@ describe('S3ObjectReader', () => {
   ])('preserves overflow cells in %s', async (key, delimiter) => {
     const data = 'a,b\n1,2,3\n4,5,6,7\n8,9\n'.replaceAll(',', delimiter);
     const records = await read(gzipSync(data), undefined, key);
-    expect(records.map(({ line }) => JSON.parse(line))).toEqual([
+    expect(records.map(({ line }): unknown => JSON.parse(line))).toEqual([
       { a: '1', b: '2', _extra: ['3'] },
       { a: '4', b: '5', _extra: ['6', '7'] },
       { a: '8', b: '9' },
