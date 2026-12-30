@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.3...common-nodejs-v0.2.4) (2026-12-30)
+
+
+### Bug fixes
+
+* preserve delimited overflow fields and validate notification updates ([#420](https://github.com/rknightion/grafana-cloud-reference-examples/issues/420)) ([3efb425](https://github.com/rknightion/grafana-cloud-reference-examples/commit/3efb425d8bf09d02a081341c798ecacf54868d6d))
+
 ## [0.2.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/common-nodejs-v0.2.2...common-nodejs-v0.2.3) (2026-12-29)
 
 
