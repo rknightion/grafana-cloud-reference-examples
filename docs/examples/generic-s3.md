@@ -127,7 +127,9 @@ After the stack deploys, open its **Outputs** and finish wiring the source bucke
   output command once to enable it while keeping existing notifications. Allow a few minutes
   for the setting to take effect before testing.
 - **`EventWiring=Manual`:** run the `ManualSubscriptionCommand` output once to add a direct S3
-  notification to the queue. This mode does not use EventBridge.
+  notification to the queue. This mode does not use EventBridge. A blank `SourcePrefix` or
+  `SourceSuffix` adds no filter for that part. If both are blank, every object-created event in
+  the bucket matches. Set filters to avoid shipping unintended objects.
 
 Both commands need `jq` and merge into the existing notification configuration. Do not replace
 it with a partial configuration: the S3 API replaces the whole configuration on every write.
