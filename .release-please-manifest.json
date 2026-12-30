@@ -3,5 +3,5 @@
   "common/python": "0.3.3",
   "examples/adobe-aem": "0.5.3",
   "examples/docdb-connection-attribution": "0.5.4",
-  "examples/generic-s3": "0.4.6"
+  "examples/generic-s3": "0.4.7"
 }

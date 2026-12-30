@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.7](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.6...generic-s3-v0.4.7) (2026-12-30)
+
+
+### Bug fixes
+
+* preserve delimited overflow fields and validate notification updates ([#420](https://github.com/rknightion/grafana-cloud-reference-examples/issues/420)) ([3efb425](https://github.com/rknightion/grafana-cloud-reference-examples/commit/3efb425d8bf09d02a081341c798ecacf54868d6d))
+
 ## [0.4.6](https://github.com/rknightion/grafana-cloud-reference-examples/compare/generic-s3-v0.4.5...generic-s3-v0.4.6) (2026-12-29)
 
 
