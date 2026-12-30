@@ -1,5 +1,6 @@
-# The gate. `ci-success` is the single required status check, so the job list
-# here can change without touching branch protection.
+# The gate. `ci-success` is the required status check from this workflow so its
+# job list can change without touching branch protection; `pr-metadata-success`
+# (from `pr-metadata.yml`) is also required by the repository ruleset.
 name: ci
 
 on:

@@ -1,7 +1,7 @@
 # Loop: grafana-cloud-reference-examples
 tier: routine
 gate: just check
-ci-required: ci-success
+ci-required: ci-success, pr-metadata-success
 grafana-stack: none
 tracker: github
 landing: pr

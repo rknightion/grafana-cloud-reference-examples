@@ -17,7 +17,8 @@ def test_dependency_review_gates_pr_metadata_success() -> None:
         and jobs[job].get("with", {}).get("check-dependency-review") is True
         for job in required
     ), (
-        "pr-metadata-success must depend on the shared pr-metadata job with dependency review enabled"
+        "pr-metadata-success must depend on the shared pr-metadata job "
+        "with dependency review enabled"
     )
 
 
