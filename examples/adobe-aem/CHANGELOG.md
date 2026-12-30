@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.5.3...adobe-aem-v0.5.4) (2026-12-30)
+
+
+### Bug fixes
+
+* preserve delimited overflow fields and validate notification updates ([#420](https://github.com/rknightion/grafana-cloud-reference-examples/issues/420)) ([3efb425](https://github.com/rknightion/grafana-cloud-reference-examples/commit/3efb425d8bf09d02a081341c798ecacf54868d6d))
+
 ## [0.5.3](https://github.com/rknightion/grafana-cloud-reference-examples/compare/adobe-aem-v0.5.2...adobe-aem-v0.5.3) (2026-12-29)
 
 
