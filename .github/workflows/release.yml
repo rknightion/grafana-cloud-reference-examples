@@ -59,7 +59,7 @@ jobs:
       - name: Mint a scoped release token
         id: bao
         if: inputs.tag == ''
-        uses: rknightion/.github/.github/actions/broker-token@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+        uses: rknightion/.github/.github/actions/broker-token@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -124,7 +124,7 @@ jobs:
       # the release would sit merged but untagged, with nothing reporting it.
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+        uses: rknightion/.github/.github/actions/broker-token@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -252,7 +252,7 @@ jobs:
 
       - name: Install just
         if: steps.scope.outputs.example != ''
-        uses: rknightion/.github/.github/actions/setup-just@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+        uses: rknightion/.github/.github/actions/setup-just@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
 
       - name: Install uv
         # The uv recipes read .python-version from the checked-out release tag.
@@ -364,7 +364,7 @@ jobs:
       - name: Mint a scoped release token
         if: steps.select.outputs.common_tags != '[]'
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+        uses: rknightion/.github/.github/actions/broker-token@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
         with:
           permission-set: release-please-grafana-cloud-reference-examples
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -372,7 +372,7 @@ jobs:
 
       - name: Install just
         if: steps.select.outputs.common_tags != '[]'
-        uses: rknightion/.github/.github/actions/setup-just@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
+        uses: rknightion/.github/.github/actions/setup-just@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
 
       - name: Install uv
         # The uv recipe reads .python-version from the main checkout.
